@@ -1,0 +1,88 @@
+# 08. Web interface
+
+The web UI is for **humans**: supervising agents, handling escalations,
+doing refinement/review work directly, and configuring projects. It is not a
+general-purpose project management tool — it exposes exactly what the
+automation needs a human to see.
+
+## Pages
+
+### Board (default)
+- Columns = the 7 stages. Swimlane toggle by `domain`.
+- Cards show: key, title (in user's `default_lang` when an up-to-date
+  translation exists, else English + "stale translation" badge), priority,
+  `min_level` chip, flags (`needs_human`, `risky`, blocker count), a
+  **branch-staleness badge** (reported branch state older than the card's
+  last attempt — the honest consequence of report-only git state, 07-layout)
+  and a live lease indicator (who works, TTL countdown).
+- **Needs human overlay**: a persistent filter chip — a separate view of
+  escalated cards, not an eighth column.
+- Drag between columns = `move_stage` for humans only, subject to the same
+  state-machine validation the MCP API enforces.
+
+### Card detail
+- Tabs: **Spec** (canonical EN + translation side-by-side, acceptance
+  checklist), **Attempts** (timeline of debriefs: outcome, failure class,
+  usage, links to transcript files and commits/branch), **Activity**
+  (event feed for the card), **Config** (priority, min_level, domain,
+  labels — owner/maintainer can edit; agents' edits are shown as events too).
+- Actions: claim (human lease), flag/unflag needs_human, lower min_level
+  (resets budget — auditable), split into subtasks (opens a small editor
+  that calls `create_subtask`), **mark merged** (branch + head sha form: the
+  human-side writer for `report_branch_state`, covers merges done by hand in
+  plain git, 07-merge), request translation refresh.
+
+### Agents
+- Registry: status (`idle|working|paused|offline`), level per project,
+  model, last seen, live lease.
+- Per-agent stats: attempts completed/failed, failure class histogram,
+  tokens + cost (from `attempts.usage`), reported-vs-observed verification
+  divergence count (07-gate).
+- Actions: pause (excluded from `next_task`), rotate token.
+
+### Skills
+- Markdown editor with versioning (`skills.version`), scope (workspace
+  shared vs project), sha display. This is the library runners sync from
+  (05-runner).
+
+### Project settings
+- Form **generated from the settings schema** (`core.config.ProjectSettings`,
+  09-config) — new config keys appear in the UI automatically, no per-key
+  frontend work.
+- Repo URL / execution targets, branch prefix, default branch.
+- Limits & escalation: card payload budget, debrief caps, lease TTLs,
+  attempt budget per level, risk defaults.
+- Models per stage: `refinement`/`in_review` may use a stronger model than
+  `in_progress`.
+- Translation: `off | api:<endpoint> | local:<ollama model>`.
+
+### Costs (dashboard)
+- Cost per project / per agent / per card over time; top cards by tokens
+  (finds the tasks that keep failing — prime candidates for re-spec).
+
+## Live updates
+
+All mutations land in `events`; the UI subscribes to a per-project SSE
+stream (`GET /events/stream?project=<id>&after=<last_id>`, cursor =
+`events.id`). Card views, board badges and lease countdowns update without
+polling. SSE is also how a human watches an attempt "go live": transcript
+tail is **not** streamed through the board (transcripts are files —
+05-runner); the UI links to the file path and, M3+, adds a simple tailer.
+
+## Auth (schema now, UI later)
+
+Session cookie + login will use `humans.auth_hash`; until the UI exists the
+single human actor is provisioned via CLI (`kabanai human add`) and the UI
+runs behind it without login — a single-user deployment is a first-class
+supported mode. API/MCP auth is always token-based (03-api_tokens).
+
+### Future (not MVP): approval inbox
+
+A candidate companion to static permission allowlists (09-security): agent
+CLI permission prompts for dangerous commands surfaced as a web inbox —
+one-click approve/deny, answer routed back to the waiting session through
+a thin bridge (same external-service shape as translations). This turns
+"targeted sudo allowlist" into interactive human oversight without giving
+agents a shell on someone's screen. Not built until the need is real
+(10-candidates); nothing in the MVP schema anticipates it beyond the
+`events` table being able to carry such rows.

@@ -1,0 +1,22 @@
+# python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# frontend
+node_modules/
+frontend/dist/
+
+# board data and agent runtime — never in git (09-backups, 05-transcripts)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+data/
+runs/
+worktrees/
+
+# machine-local config and secrets (tokens live in env, never in tracked files)
+.env
+kabanai.local.toml

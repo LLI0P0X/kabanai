@@ -1,0 +1,69 @@
+# 06. MCP tool reference
+
+Transport: the board server hosts an MCP HTTP endpoint
+(`POST /mcp`, streamable HTTP). Auth: `Authorization: Bearer <api token>`,
+mapped to an actor with project scopes (`api_tokens.project_scopes`).
+Level and role checks are server-side per tool call — the agent's claim of
+being L2 is never trusted.
+
+Every mutating tool writes an `events` row and bumps `cards.updated_at`.
+
+## Tools
+
+| Tool | Min level | Args → effect |
+|---|---|---|
+| `whoami` | — | → actor id, level, project scopes, current live lease if any |
+| `next_task` | 1 | `{project?, domains?}` → claims and returns the top eligible card (atomic claim + lease creation, 05-pickup). Returns `NO_TASK` otherwise |
+| `claim_task` | 1 | `{card_key}` → lease, or `ALREADY_CLAIMED {assignee, expires_at}` |
+| `heartbeat` | — | `{attempt_id?}` → refresh lease (implicit on any authenticated call; explicit call exists for long quiet periods) |
+| `get_card` | 1 | `{card_key, include_debriefs?: 0..N}` → agent-facing text payload (04-payload). Default N = `limits.debriefs_in_payload`; `0` suppresses the section, a value above N is clamped (payload still capped by `limits.card_payload_tokens`) |
+| `get_card_raw` | 1 | `{card_key}` → full JSON card incl. links, flags |
+| `list_cards` | 1 | `{project, stage?, domain?, unblocked_only=true, limit}` → compact rows (key, title, priority, stage, min_level). Never returns descriptions |
+| `get_attempts` | 1 | `{card_key, limit?}` → debrief history (for archaeology) |
+| `update_card` | refiner fields: 2 | `{card_key, fields}` — L1 may update only `context_pointers`, `labels`. L2 may update spec fields (`title_en`, `description_en`, `acceptance`, `verification`, `docs_notes`, `priority`, `min_level` (up only — lowering requires human), `branch`) |
+| `move_stage` | stage-dependent (02 table) | `{card_key, to, reason}` — validated against the state machine; illegal move → error with the legal set |
+| `complete_attempt` | 1 | `{attempt_id, outcome, verification_results?: [{cmd, ok, output_ref}], pointers?}` → closes attempt with `status=completed`; `outcome=success` + verification commands present requires all-ok results to enter `review_queue` |
+| `post_debrief` | 1 | `{attempt_id, failure_class, summary (within `limits.debrief_summary_tokens`), pointers, suggestion?}` → closes attempt as failure, applies routing (02 table) |
+| `add_comment` | 1 | `{card_key, text}` → event `comment.added` |
+| `flag_card` | 1 to set, human to clear `needs_human` | `{card_key, set?: {needs_human, risk, suggest_split, blocked_by: card_key}, clear?: [...]}` |
+| `create_subtask` | 2 | `{parent_key, title_en, description_en, acceptance?, priority, domain} → new card key` (stage inherited sensibly: from `refinement` parent → `ready`) |
+| `split_card` | 2 | `{card_key, children: [...], keep: "none|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence |
+| `link_branch` | 1 | `{card_key, branch, base}` → registers in `card_branches` (stacked branch when base is another card branch, 07) |
+| `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → moves card per 02-review rules |
+| `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`; the merge/push is then executed and reported — by the agent itself in the runner-less MVP, by the wrapper once it exists (07-merge) |
+| `report_branch_state` | 1 | `{card_key, branch, state: pushed\|merged\|abandoned, head_sha?}` → updates the `card_branches` ledger; in the runner-less MVP the agent posts it itself, later it becomes a wrapper duty |
+
+## Conventions
+
+- **Errors** are structured: `{error: {code, message, legal?}}` with codes
+  `NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER,
+  STALE_LEASE, UNKNOWN_CARD, BUDGET`. `STALE_LEASE` means someone else
+  holds the lease now — the agent must stop and re-read the card.
+- **Idempotency**: `claim_task` and `complete_attempt` are idempotent per
+  `(attempt_id)` — safe to retry after network failure.
+- **No raw SQL, no direct table access** through MCP. Everything goes
+  through tools so invariants (leases, state machine, levels) hold.
+- **Agents use plain terminal git, never MCP git tools** (there are none).
+  MCP grants merge *authorization* (`request_merge`) and ingests *reported
+  state* (`report_branch_state`). Who physically pushes/merges: the agent
+  itself in the runner-less MVP (trust model, 07-mvp), the wrapper once it
+  exists (enforcement, 07-layout).
+- There is no `search_code` tool: agents grep their own worktree. A
+  server-side mirror + search is an optional later extra (10-candidates).
+
+## Job-services REST contract (not MCP)
+
+Non-agent workers (translation service today; CI/embeddings later) use a
+small REST surface with `jobs:*`-scoped tokens:
+
+```
+POST /jobs/translations/claim        → {job:{id, card_id, lang, src_hash,
+                                            source:{title, description}}} | NO_JOB
+POST /jobs/translations/{id}/result  → {title, description}   # stored into cards.i18n
+POST /jobs/translations/{id}/fail    → {error}                # retried until max attempts
+```
+
+Claiming uses the same atomic claim/lease/TTL machinery as `claim_task`
+(05-leases); jobs are idempotent per `(card_id, lang, src_hash)`.
+- The board's REST API (web UI) shares the same service layer as MCP tools;
+  MCP is a thin transport, not a second implementation.

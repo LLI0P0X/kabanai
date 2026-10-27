@@ -1,0 +1,183 @@
+# 05. Agents, leases, escalation
+
+## Actor model
+
+Humans and agents are both `actors`. A human claims and works cards through
+the same lease mechanism as agents (in the UI; the lease just has a longer
+TTL and no heartbeat). Levels gate **agents**; roles gate **humans**:
+
+| Human role | Powers |
+|---|---|
+| `owner` | everything, incl. project settings, token issuance |
+| `maintainer` | all stage moves, merges, review, settings except members |
+| `member` | claim cards, move own cards, comment |
+| `viewer` | read-only |
+
+## Agent levels
+
+| Level | Typical profile | Allowed |
+|---|---|---|
+| 1 | small/cheap model, narrow skills | claim `ready` cards with `min_level ≤ 1`; complete attempts; comment; propose split via `flag_card(suggest_split)`; devops execution if in pool |
+| 2 | stronger model, broader repo knowledge | all of L1 + enter `refinement` (split, write spec, create branches), perform `in_review`, merge, `record_review` |
+| 3 | architect agent / human maintainer | risky cards (`risk=high`), re-leveling disputes, infra config changes |
+
+MCP enforces levels server-side; an L1 agent calling `record_review` gets a
+permission error, never a silent pass. `project_members.level` overrides the
+agent's global default per project.
+
+## Task pickup algorithm
+
+An agent calls `next_task()` (itself over MCP in the MVP; through its
+runner once the wrapper exists). The server selects, in this order:
+
+1. filter cards: `stage=ready`, `project` ∈ token scopes,
+   `min_level ≤ agent_level_in_project`, `domain` ∈ member domains,
+   agent has fewer live leases than its effective
+   `max_concurrent_attempts` (default 1 → one card at a time);
+2. exclude cards with unresolved `blocked_by`, cards with `needs_human`,
+   and cards whose failure routing parked them pending infra fix;
+3. sort: `priority` asc, then `created_at` asc (FIFO within priority to
+   prevent starvation);
+4. return top card **and atomically create the lease** (attempt row).
+
+`claim_task(card_key)` is the manual variant; same atomicity. The claim
+statement uses an immediate transaction + a guard (`WHERE NOT EXISTS live
+lease for card`) so two agents racing always produce exactly one winner —
+the loser gets `ALREADY_CLAIMED` with the current assignee name.
+
+## Leases
+
+| Parameter | Default (project-overridable, 09-config) |
+|---|---|
+| Lease TTL (agent) | 45 min — `lease.agent_ttl_min` |
+| Lease TTL (human) | 7 days — `lease.human_ttl_days` |
+| Heartbeat | automatic: any MCP call by the attempt refreshes `lease_expires_at = now + TTL` |
+| Staleness | no renewal cap, but an attempt older than `lease.stale_factor` (default 3) × TTL triggers an event + `needs_human` if still leased |
+
+Expired lease → attempt `status=expired`, auto-debrief (class `timeout`,
+summary "session died / hung", usage filled from runner stats once the
+wrapper exists), card back to `ready`, `assignee_actor_id` cleared. In the
+runner-less MVP this is the only closure backstop (see MVP section below).
+Housekeeping runs on a **server** tick (`housekeeping.tick_s`, default 30 s
+— server-scoped, because it must work in the runner-less MVP); no cron
+required.
+
+## Attempt budgets (repeat)
+
+Per card: `escalation.attempt_budget_per_level` (default 2) failures per
+level → raise `min_level`; above max agent level →
+`needs_human`. See 02 for the failure-class routing table. Neither the
+agent nor any future runner special-cases this — the server simply stops
+offering the card to under-leveled agents. This keeps the budget logic in
+one place.
+
+## Runner wrapper contract (target state — MVP runs runner-less, see below)
+
+The agent session itself is unreliable (crash, model forgets, context
+blowup). Once the wrapper exists, it — not the agent — is responsible for:
+
+1. **Git — all of it, locally**: maintain a per-project clone on the agent
+   host (`~/.kabanai/repos/<project>.git`, remote = the project's git host),
+   fetch before the attempt, create the attempt worktree
+   (`worktrees/<KEY>-<attempt6>/`) from the card branch, inject the
+   commit-msg hook, push the branch at attempt end, execute merges when the
+   board grants one (07-merge), and report branch state (status + head sha)
+   to the board ledger. The board server never touches git (07-layout).
+2. **Skills sync**: pull `skills` rows for the project (shared + project),
+   write to the worktree `.claude/skills/`, compare by `sha`.
+3. **Session spawn via driver** (section below): headless agent CLI with an
+   MCP server entry pointing at the board, scoped token in env, card id
+   pinned, card payload (04) as the initial prompt.
+4. **Guaranteed close**: on any exit, if no debrief was posted, the wrapper
+   posts one itself — exit code, changed files (`git status/diff` against
+   base branch), usage parsed from the agent's JSON output, class `other`
+   or `timeout`. A session must never end without an attempt closure.
+5. **Transcript**: save raw session output to `runs/<date>/<card>-<attempt>.jsonl`,
+   put the path in `pointers`. Never inside the board DB, never inline.
+6. **Heartbeat**: wrapper touches the lease at least every
+   `worker.heartbeat_min` (default 10) even if the agent makes no MCP calls.
+
+The agent is *allowed* to call `post_debrief` itself with a richer
+summary — the wrapper only fills gaps the agent left. First debrief wins,
+wrapper appends `{"auto": true}` fields to it rather than replacing.
+
+## Session driver (the shim)
+
+The wrapper never assumes a specific agent CLI. A driver interface isolates
+it — and this is where a small custom shim lives if one is needed:
+
+- **inputs**: initial prompt, workdir, MCP config, env (scoped token),
+  budgets from project settings, permission profile;
+- **outputs**: result JSON (usage, cost), transcript file path, exit status;
+- **live stream** if the CLI supports it (`--output-format stream-json`),
+  otherwise end-only JSON.
+
+`claude-code` is the reference driver: `claude -p` headless, MCP config
+passed on the command line (or via `.mcp.json` in the checkout). For
+analogs that cannot ingest MCP config or report usage, the driver shells
+out to a **thin custom shim** (a small script/fork kept deliberately tiny):
+it may only adapt interfaces — config emission, usage translation, stream
+framing — and must never talk to the board itself; all board interaction
+stays in the wrapper. Driver selected per runner (TOML `driver` key,
+snapshotted into `agents.driver`): `driver = "claude-code" |
+"custom:<path>"`.
+
+**Deferred:** v1 ships the direct `claude -p` path only; shims for analog
+CLIs land when an analog is actually adopted.
+
+## MVP: runner-less mode
+
+Until M2 the wrapper simply does not exist. The loop still works because
+the **server** owns everything that matters:
+
+- a human starts the session (interactive Claude Code or `claude -p`) in
+  their own checkout, with `.mcp.json` pointing at the board and a scoped
+  token in env;
+- the agent claims via `next_task`/`claim_task`, does its own git in the
+  terminal (07-mvp), and is *obligated* to close the attempt itself
+  (`complete_attempt` / `post_debrief`);
+- **the backstop is lease expiry**: session dies or forgets → housekeeping
+  expires the lease, applies `timeout` routing, card returns to `ready`.
+  Until the wrapper arrives, this is the *only* guaranteed closure path —
+  fine for supervised use, insufficient for unattended fleets, which is
+  exactly why the wrapper is M2's core piece;
+- usage accounting best-effort (fields stay empty if nobody fills them);
+- the board's git ledger is fed by the agent's own
+  `link_branch`/`report_branch_state` calls — trust-based, see 07-mvp.
+
+## Agent configuration
+
+Per-runner config file (`agents/<name>.toml`), mirrored into `agents.config`
+at registration:
+
+```toml
+name = "kaban-dev-1"
+level = 1
+projects = ["proj_kabanai"]        # token scopes must match
+domains = ["code", "docs"]
+model = "claude-sonnet-5-5"
+effort = "medium"
+driver = "claude-code"             # session driver (05-session-driver), snapshot → agents.driver
+max_concurrent_attempts = 1        # overrides worker.max_concurrent_attempts for this runner
+allowed_tools = ["Bash", "Read", "Edit", "Write", "mcp__kabanai__*"]
+```
+
+Devops executor pools (post-MVP, not planned for start) differ only by
+`domains = ["devops","infra"]`, `allowed_tools` including server access,
+and `max_concurrent_attempts` set > 1 here (ops tasks are often just script
+runs) — the per-runner key overrides the `worker.max_concurrent_attempts`
+system default, which is what the pickup filter reads. When devops execution opens, the intended permission model
+is the agent CLI's own allowlist: targeted `sudo` entries for specific
+commands (settings.json), never blanket root — plus, later, the
+web-approved dangerous-command bridge (10-candidates). **Host choice is
+left to the user**: the runner/agent may sit on the target machine, or the
+agent may ssh to it from wherever it runs — the board never dispatches
+sessions (07-devops).
+
+## Human escalation UX
+
+When a card gets `needs_human`: event in feed → UI shows it in a dedicated
+"Needs human" overlay (filter, not column). Humans see the full chain:
+latest debriefs, transcripts, diffs. They can: re-spec and push back to
+`refinement`, lower `min_level` after splitting themselves, or claim it.
+Lowering `min_level` resets the failure budget for that level.
