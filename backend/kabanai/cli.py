@@ -1,0 +1,587 @@
+"""The human-side CLI (docs/10 M0): board verbs a person types by hand.
+
+This is a transport, not a policy: a verb resolves names to ids, opens exactly
+one transaction and calls the module service that owns the rules. Levels, roles,
+the state machine and the caps are enforced inside those services, so a CLI call
+cannot skip a check an MCP call would have made.
+
+A human working the board by hand acts as the actor they name (`--owner`,
+`--actor`); tokens belong to agents (docs/05 — a human is authenticated by the
+UI/login path, and login lands at M5, so the CLI names the actor explicitly).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from .core.db import DB_PATH_ENV, DEFAULT_DB_PATH, readonly, snapshot_board, transaction
+from .core.errors import Rejected
+from .events.bus import feed
+from .modules.actors.service import (
+    actor as actor_of,
+)
+from .modules.actors.service import (
+    add_agent,
+    add_human,
+    issue_token,
+)
+from .modules.attempts.service import (
+    claim as claim_attempt,
+)
+from .modules.attempts.service import (
+    complete as complete_attempt,
+)
+from .modules.attempts.service import heartbeat, history, lease_of, next_task, post_debrief
+from .modules.attempts.service import release as release_lease
+from .modules.cards.service import (
+    comment,
+    find_card,
+    list_stage,
+)
+from .modules.cards.service import (
+    create as create_card,
+)
+from .modules.cards.service import (
+    move as move_card,
+)
+from .modules.gitops.service import link as link_branch
+from .modules.gitops.service import report as report_branch
+from .modules.projects.service import create_project, find_project
+
+ITEM_SEP = "|"
+DEFAULT_LANG = "en"
+#: board groups that take a verb; `backup` has none, it owns its own engine.
+GROUPS = ("project", "human", "agent", "token", "card", "attempt", "branch", "events")
+#: verbs that change nothing: served from a read-only connection.
+READ_ONLY = frozenset(
+    {
+        ("card", "show"),
+        ("card", "list"),
+        ("attempt", "current"),
+        ("attempt", "history"),
+        ("events", "show"),
+    }
+)
+#: what a human types for the reported `ok` of a verification result (docs/03
+#: `[{cmd,ok,output_ref}]`): anything else reads as a failed report, never blank.
+TRUE_WORDS = frozenset({"ok", "true", "yes", "pass", "passed", "1"})
+
+
+def _item(option: str, names: Sequence[str]) -> Mapping:
+    """`a|b|c` -> {name: value}; a missing tail part stays absent, never invented."""
+
+    return dict(zip(names, option.split(ITEM_SEP, len(names) - 1), strict=False))
+
+
+def _acceptance(items: Sequence[str] | None) -> list[dict] | None:
+    if items is None:
+        return None
+    return [{**_item(one, ("id", "text", "verify"))} for one in items]
+
+
+def _verification(items: Sequence[str] | None) -> list[dict] | None:
+    if items is None:
+        return None
+    return [{**_item(one, ("cmd", "note"))} for one in items]
+
+
+def _pointers(items: Sequence[str] | None) -> list[dict] | None:
+    if items is None:
+        return None
+    return [{**_item(one, ("path", "note"))} for one in items]
+
+
+def _results(items: Sequence[str] | None) -> list[dict] | None:
+    """`cmd|ok|output_ref` -> {cmd, ok, output_ref}: `ok` is a reported verdict."""
+
+    if items is None:
+        return None
+    reported = []
+    for one in items:
+        fields = dict(_item(one, ("cmd", "ok", "output_ref")))
+        fields["ok"] = fields.get("ok", "") in TRUE_WORDS
+        reported.append(fields)
+    return reported
+
+
+def _json_object(text: str) -> dict:
+    """A `--*-json` argument: argparse reports a bad payload, the CLI never guesses."""
+
+    try:
+        loaded = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    if not isinstance(loaded, dict):
+        raise argparse.ArgumentTypeError("the value must be a JSON object")
+    return loaded
+
+
+class _Parser:
+    def __init__(self) -> None:
+        self.top = argparse.ArgumentParser(
+            prog="kabanai",
+            description="the kabanai board, from a terminal",
+        )
+        self.top.add_argument(
+            "--db",
+            help=f"board file (default: {DEFAULT_DB_PATH}; see {DB_PATH_ENV})",
+        )
+        subs = self.top.add_subparsers(dest="group", required=True)
+        self.groups = {
+            name: subs.add_parser(name).add_subparsers(dest="verb", required=True)
+            for name in GROUPS
+        }
+        subs.add_parser("backup").add_argument("dest")
+
+    def group(self, name: str) -> Any:
+        return self.groups[name]
+
+    def build(self) -> None:
+        add = self.group("project").add_parser("add")
+        add.add_argument("name")
+        add.add_argument("--prefix", required=True, help="card key prefix, e.g. KBN")
+        add.add_argument("--owner", help="human who becomes the project owner")
+        add.add_argument("--workspace", help="workspace name (default: default)")
+        add.add_argument("--lang", default=DEFAULT_LANG)
+
+        add = self.group("human").add_parser("add")
+        add.add_argument("name")
+        add.add_argument("--project", required=True)
+        add.add_argument("--email")
+        add.add_argument("--lang", default=DEFAULT_LANG)
+        add.add_argument("--role", default="member")
+
+        add = self.group("agent").add_parser("add")
+        add.add_argument("name")
+        add.add_argument("--project", required=True)
+        add.add_argument("--level", type=int, required=True)
+        add.add_argument("--model")
+        add.add_argument("--driver", help="'claude-code' or 'custom:<path>' (docs/05)")
+        add.add_argument("--role", default="member")
+        add.add_argument("--domain", action="append", help="restrict the agent to these domains")
+
+        add = self.group("token").add_parser("issue")
+        add.add_argument("--project", required=True)
+        add.add_argument("--actor", required=True)
+        add.add_argument("--scope", action="append", help="extra scope, e.g. jobs:translate")
+        add.add_argument("--expires-min", type=int)
+
+        add = self.group("card").add_parser("add")
+        add.add_argument("--project", required=True)
+        add.add_argument("--actor", required=True)
+        add.add_argument("--title", required=True)
+        add.add_argument("--description", default="")
+        add.add_argument("--acceptance", action="append", help="id|text|verify")
+        add.add_argument("--verification", action="append", help="cmd|note")
+        add.add_argument("--pointer", action="append", help="path|note")
+        add.add_argument("--label", action="append")
+        add.add_argument("--docs-notes")
+        add.add_argument("--priority", type=int)
+        add.add_argument("--min-level", type=int)
+        add.add_argument("--domain")
+        show = self.group("card").add_parser("show")
+        show.add_argument("key")
+        mv = self.group("card").add_parser("move")
+        mv.add_argument("key")
+        mv.add_argument("--to", required=True)
+        mv.add_argument("--actor", required=True)
+        mv.add_argument("--reason", required=True)
+        lst = self.group("card").add_parser("list")
+        lst.add_argument("--project")
+        lst.add_argument("--stage")
+        lst.add_argument("--limit", type=int)
+        say = self.group("card").add_parser("comment")
+        say.add_argument("key")
+        say.add_argument("--actor", required=True)
+        say.add_argument("--text", required=True)
+        nxt = self.group("card").add_parser("next")
+        nxt.add_argument("--project", required=True)
+        nxt.add_argument("--actor", required=True)
+
+        claim = self.group("attempt").add_parser("claim")
+        claim.add_argument("key")
+        claim.add_argument("--actor", required=True)
+        done = self.group("attempt").add_parser("complete")
+        done.add_argument("id")
+        done.add_argument("--outcome", required=True)
+        done.add_argument("--verification", action="append", help="cmd|ok|output_ref")
+        done.add_argument("--usage-json", type=_json_object)
+        done.add_argument("--pointers-json", type=_json_object, help="branch,commits,transcript")
+        debrief = self.group("attempt").add_parser("debrief")
+        debrief.add_argument("id")
+        debrief.add_argument("--class", required=True, dest="class_", help="docs/02 failure_class")
+        debrief.add_argument("--summary", required=True)
+        debrief.add_argument("--suggestion")
+        debrief.add_argument("--pointers-json", type=_json_object)
+        beat = self.group("attempt").add_parser("heartbeat")
+        beat.add_argument("--project", required=True)
+        beat.add_argument("--actor", required=True)
+        beat.add_argument("--attempt")
+        let = self.group("attempt").add_parser("release")
+        let.add_argument("id")
+        let.add_argument("--actor", required=True)
+        let.add_argument("--reason", required=True)
+        current = self.group("attempt").add_parser("current")
+        current.add_argument("--project", required=True)
+        current.add_argument("--actor", required=True)
+        past = self.group("attempt").add_parser("history")
+        past.add_argument("--card", required=True)
+        past.add_argument("--limit", type=int)
+
+        lnk = self.group("branch").add_parser("link")
+        lnk.add_argument("key")
+        lnk.add_argument("name")
+        lnk.add_argument("--base")
+        lnk.add_argument("--actor", required=True)
+        rep = self.group("branch").add_parser("report")
+        rep.add_argument("key")
+        rep.add_argument("name")
+        rep.add_argument("state")
+        rep.add_argument("sha", nargs="?")
+        rep.add_argument("--actor", required=True)
+
+        show = self.group("events").add_parser("show")
+        show.add_argument("--project")
+        show.add_argument("--card")
+        show.add_argument("--limit", type=int)
+        show.add_argument("--after", type=int, default=0)
+
+
+async def _project_add(conn, args: argparse.Namespace) -> object:
+    """Project first, then its owner in the same transaction (docs/03 FK order)."""
+
+    project = await create_project(
+        conn, name=args.name, prefix=args.prefix, workspace=args.workspace
+    )
+    if args.owner:
+        await add_human(
+            conn,
+            project_id=project.id,
+            name=args.owner,
+            email=None,
+            default_lang=args.lang,
+            role="owner",
+        )
+    return {"id": project.id, "name": project.name, "prefix": project.prefix}
+
+
+async def _human_add(conn, args: argparse.Namespace) -> object:
+    _, member = await add_human(
+        conn,
+        project_id=(await find_project(conn, args.project)).id,
+        name=args.name,
+        email=args.email,
+        default_lang=args.lang,
+        role=args.role,
+    )
+    return {"actor": member.actor_id, "role": member.role}
+
+
+async def _agent_add(conn, args: argparse.Namespace) -> object:
+    agent, _ = await add_agent(
+        conn,
+        project_id=(await find_project(conn, args.project)).id,
+        name=args.name,
+        level=args.level,
+        model=args.model,
+        driver=args.driver or "claude-code",
+        config={},
+        role=args.role,
+        domains=args.domain,
+    )
+    return {"actor": agent.actor_id, "level": agent.level, "driver": agent.driver}
+
+
+async def _token_issue(conn, args: argparse.Namespace) -> object:
+    row, raw = await issue_token(
+        conn,
+        project_id=(await find_project(conn, args.project)).id,
+        actor_ref=args.actor,
+        scopes=args.scope or [],
+        expires_minutes=args.expires_min,
+    )
+    return {"token": raw, "id": row.id, "scopes": json.loads(row.project_scopes)}
+
+
+async def _card_add(conn, args: argparse.Namespace) -> object:
+    row = await create_card(
+        conn,
+        project_ref=args.project,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        title=args.title,
+        description=args.description,
+        acceptance=_acceptance(args.acceptance),
+        verification=_verification(args.verification),
+        context_pointers=_pointers(args.pointer),
+        labels=args.label,
+        docs_notes=args.docs_notes,
+        priority=args.priority,
+        min_level=args.min_level,
+        domain=args.domain,
+    )
+    return {"key": row.key, "stage": row.stage, "min_level": row.min_level}
+
+
+async def _card_show(conn, args: argparse.Namespace) -> object:
+    row = await find_card(conn, args.key)
+    return {
+        "key": row.key,
+        "stage": row.stage,
+        "priority": row.priority,
+        "min_level": row.min_level,
+        "domain": row.domain,
+        "title": row.title_en,
+        "labels": json.loads(row.labels),
+        "flags": json.loads(row.flags),
+        "branch": row.branch,
+    }
+
+
+async def _card_move(conn, args: argparse.Namespace) -> object:
+    row = await move_card(
+        conn,
+        card_ref=args.key,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        to_stage=args.to,
+        reason=args.reason,
+    )
+    return {"key": row.key, "stage": row.stage}
+
+
+async def _card_comment(conn, args: argparse.Namespace) -> object:
+    row = await comment(
+        conn,
+        card_ref=args.key,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        text=args.text,
+    )
+    return {"key": row.key, "comment": "added"}
+
+
+async def _card_list(conn, args: argparse.Namespace) -> object:
+    rows = await list_stage(conn, project_ref=args.project, stage=args.stage)
+    if args.limit is not None:
+        rows = rows[: args.limit]
+    return [
+        {
+            "key": row.key,
+            "title": row.title_en,
+            "priority": row.priority,
+            "stage": row.stage,
+            "min_level": row.min_level,
+        }
+        for row in rows
+    ]
+
+
+async def _card_next(conn, args: argparse.Namespace) -> object:
+    card, attempt = await next_task(
+        conn, project_ref=args.project, actor_id=(await actor_of(conn, args.actor)).id
+    )
+    return {"key": card.key, "attempt": attempt.id, "lease_expires_at": attempt.lease_expires_at}
+
+
+async def _attempt_claim(conn, args: argparse.Namespace) -> object:
+    card, attempt = await claim_attempt(
+        conn, card_ref=args.key, actor_id=(await actor_of(conn, args.actor)).id
+    )
+    return {
+        "key": card.key,
+        "attempt": attempt.id,
+        "stage": card.stage,
+        "lease_expires_at": attempt.lease_expires_at,
+    }
+
+
+async def _attempt_complete(conn, args: argparse.Namespace) -> object:
+    row = await complete_attempt(
+        conn,
+        attempt_ref=args.id,
+        outcome=args.outcome,
+        verification_results=_results(args.verification),
+        pointers=args.pointers_json,
+        usage=args.usage_json,
+    )
+    return {"attempt": row.id, "status": row.status, "outcome": row.outcome}
+
+
+async def _attempt_debrief(conn, args: argparse.Namespace) -> object:
+    row = await post_debrief(
+        conn,
+        attempt_ref=args.id,
+        failure_class=args.class_,
+        summary=args.summary,
+        pointers=args.pointers_json,
+        suggestion=args.suggestion,
+    )
+    return {
+        "attempt": row.id,
+        "status": row.status,
+        "outcome": row.outcome,
+        "failure_class": row.failure_class,
+    }
+
+
+async def _attempt_heartbeat(conn, args: argparse.Namespace) -> object:
+    row = await heartbeat(
+        conn,
+        project_ref=args.project,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        attempt_ref=args.attempt,
+    )
+    return {
+        "attempt": row.id,
+        "heartbeat_at": row.heartbeat_at,
+        "lease_expires_at": row.lease_expires_at,
+    }
+
+
+async def _attempt_release(conn, args: argparse.Namespace) -> object:
+    row = await release_lease(
+        conn,
+        attempt_ref=args.id,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        reason=args.reason,
+    )
+    return {"attempt": row.id, "status": row.status}
+
+
+async def _attempt_current(conn, args: argparse.Namespace) -> object:
+    row = await lease_of(
+        conn,
+        project_id=(await find_project(conn, args.project)).id,
+        actor_id=(await actor_of(conn, args.actor)).id,
+    )
+    if row is None:
+        return {"lease": None}
+    return {"attempt": row.id, "card_id": row.card_id, "lease_expires_at": row.lease_expires_at}
+
+
+async def _attempt_history(conn, args: argparse.Namespace) -> object:
+    rows = await history(conn, card_ref=args.card, limit=args.limit)
+    return [
+        {
+            "attempt": row.id,
+            "actor": row.actor_id,
+            "status": row.status,
+            "outcome": row.outcome,
+            "failure_class": row.failure_class,
+        }
+        for row in rows
+    ]
+
+
+async def _branch_link(conn, args: argparse.Namespace) -> object:
+    row = await link_branch(
+        conn,
+        card_ref=args.key,
+        branch=args.name,
+        base=args.base,
+        actor_id=(await actor_of(conn, args.actor)).id,
+    )
+    return {"branch": row.branch, "base": row.base, "status": row.status}
+
+
+async def _branch_report(conn, args: argparse.Namespace) -> object:
+    row = await report_branch(
+        conn,
+        card_ref=args.key,
+        branch=args.name,
+        state=args.state,
+        head_sha=args.sha,
+        actor_id=(await actor_of(conn, args.actor)).id,
+    )
+    return {"branch": row.branch, "status": row.status, "head_sha": row.head_sha}
+
+
+async def _events_show(conn, args: argparse.Namespace) -> object:
+    rows = await feed(
+        conn,
+        project_id=(await find_project(conn, args.project)).id if args.project else None,
+        card_id=(await find_card(conn, args.card)).id if args.card else None,
+        after=args.after,
+        limit=args.limit,
+    )
+    return [
+        {
+            "id": row.id,
+            "type": row.type,
+            "project_id": row.project_id,
+            "card_id": row.card_id,
+            "attempt_id": row.attempt_id,
+            "actor_id": row.actor_id,
+            "payload": row.payload,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+VERBS: dict[tuple[str, str], Callable] = {
+    ("project", "add"): _project_add,
+    ("human", "add"): _human_add,
+    ("agent", "add"): _agent_add,
+    ("token", "issue"): _token_issue,
+    ("card", "add"): _card_add,
+    ("card", "show"): _card_show,
+    ("card", "move"): _card_move,
+    ("card", "comment"): _card_comment,
+    ("card", "list"): _card_list,
+    ("card", "next"): _card_next,
+    ("attempt", "claim"): _attempt_claim,
+    ("attempt", "complete"): _attempt_complete,
+    ("attempt", "debrief"): _attempt_debrief,
+    ("attempt", "heartbeat"): _attempt_heartbeat,
+    ("attempt", "release"): _attempt_release,
+    ("attempt", "current"): _attempt_current,
+    ("attempt", "history"): _attempt_history,
+    ("branch", "link"): _branch_link,
+    ("branch", "report"): _branch_report,
+    ("events", "show"): _events_show,
+}
+
+
+async def _dispatch(args: argparse.Namespace) -> object:
+    """One transaction per mutating verb; a read-only connection for queries."""
+
+    key = (args.group, args.verb)
+    handler = VERBS[key]
+    if key in READ_ONLY:
+        async with readonly() as conn:
+            return await handler(conn, args)
+    async with transaction() as conn:
+        return await handler(conn, args)
+
+
+def _render(result: object) -> None:
+    print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+
+
+def _refusal(exc: Rejected) -> int:
+    """docs/06 error shape: {error: {code, message, legal?, details?}}."""
+
+    payload = {"error": exc.data.model_dump(exclude_none=True)}
+    print(json.dumps(payload, indent=2, ensure_ascii=False), file=sys.stderr)
+    return 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _Parser()
+    parser.build()
+    args = parser.top.parse_args(argv)
+    if args.db:
+        os.environ[DB_PATH_ENV] = args.db
+    if args.group == "backup":
+        asyncio.run(snapshot_board(args.dest))
+        return 0
+    try:
+        _render(asyncio.run(_dispatch(args)))
+    except Rejected as exc:
+        return _refusal(exc)
+    return 0

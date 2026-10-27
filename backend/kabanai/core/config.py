@@ -1,0 +1,246 @@
+"""Every operational constant is a named setting key (docs/09-config).
+
+Resolution chain, deep-merged right to left:
+
+    projects.settings (DB JSON, per project)  ->  system config (kabanai.toml
+    + KABANAI_* env)  ->  built-in defaults in this module.
+
+A literal number in a service module is a defect: read the value from here
+instead. Unknown keys are rejected so config typos fail loudly.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tomllib
+from collections.abc import Mapping, MutableMapping
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+CLOSED: ConfigDict = {"extra": "forbid"}
+
+DEFAULT_SYSTEM_CONFIG_PATH = "kabanai.toml"
+SYSTEM_CONFIG_PATH_ENV = "KABANAI_CONFIG"
+ENV_PREFIX = "KABANAI_"
+ENV_NESTED_DELIMITER = "__"
+
+
+class Limits(BaseModel):
+    """Payload and text budgets (docs/09-config, docs/04-card-spec)."""
+
+    model_config = CLOSED
+    card_payload_tokens: int = 1200
+    debrief_summary_tokens: int = 500
+    debriefs_in_payload: int = 3
+    description_words: int = 400
+    title_chars: int = 80
+
+
+class Lease(BaseModel):
+    model_config = CLOSED
+    agent_ttl_min: int = 45
+    human_ttl_days: int = 7
+    stale_factor: int = 3
+
+
+class Escalation(BaseModel):
+    model_config = CLOSED
+    attempt_budget_per_level: int = 2
+    infra_fix_min_level: int = 2
+
+
+class Git(BaseModel):
+    """Branch namespace and merge target (docs/07-branch-policy, docs/09 table)."""
+
+    model_config = CLOSED
+    branch_prefix: str = "kaban"
+    default_branch: str = "main"
+
+
+class Levels(BaseModel):
+    model_config = CLOSED
+    max_agent_level: int = 3
+
+
+class StageMinLevel(BaseModel):
+    """Default minimum level required to enter each stage (docs/02 table)."""
+
+    model_config = CLOSED
+    backlog: int = 1
+    refinement: int = 2
+    ready: int = 1
+    in_progress: int = 1
+    review_queue: int = 1
+    in_review: int = 2
+    done: int = 2
+
+
+class StageModels(BaseModel):
+    """Per-stage model override for spawned sessions; unset = model default."""
+
+    model_config = CLOSED
+    refinement: str | None = None
+    in_progress: str | None = None
+    in_review: str | None = None
+
+
+class Translation(BaseModel):
+    model_config = CLOSED
+    mode: str = "off"
+    model: str | None = None
+    endpoint: str | None = None
+    max_attempts: int = 3
+
+
+class Execution(BaseModel):
+    model_config = CLOSED
+    targets: list[str] = []
+
+
+class Domain(BaseModel):
+    model_config = CLOSED
+    default: str = "code"
+
+
+class Guidance(BaseModel):
+    """Prompt guidance text lives in settings, never inline in services.
+
+    docs/10 open question 1 (subtask sizing) is unresolved: the text is a
+    setting, empty until calibration runs fill it. docs/02 names two rows of
+    text the server writes on its own (the auto infra-fix card, the auto
+    timeout debrief); both are keys here so no service holds a literal string.
+    """
+
+    model_config = CLOSED
+    subtask_sizing: str = ""
+    infra_fix_title: str = "Infra fix: environment is blocking work"
+    timeout_debrief: str = "Lease expired with no heartbeat; no debrief was filed."
+
+
+class ProjectSettings(BaseModel):
+    """Project-overridable settings surface (docs/09-config)."""
+
+    model_config = CLOSED
+    limits: Limits = Limits()
+    lease: Lease = Lease()
+    escalation: Escalation = Escalation()
+    git: Git = Git()
+    levels: Levels = Levels()
+    stage: StageMinLevel = StageMinLevel()
+    models: StageModels = StageModels()
+    translation: Translation = Translation()
+    execution: Execution = Execution()
+    domain: Domain = Domain()
+    guidance: Guidance = Guidance()
+    risk_default: str = "low"
+
+
+class Housekeeping(BaseModel):
+    """Server-scoped: lease housekeeping must work in the runner-less MVP."""
+
+    model_config = CLOSED
+    tick_s: int = 30
+
+
+class Worker(BaseModel):
+    """Worker-side constants; only read once the runner wrapper exists (M2)."""
+
+    model_config = CLOSED
+    idle_backoff_s: int = 300
+    heartbeat_min: int = 10
+    max_concurrent_attempts: int = 1
+
+
+class SystemSettings(BaseModel):
+    model_config = CLOSED
+    housekeeping: Housekeeping = Housekeeping()
+    worker: Worker = Worker()
+
+
+def project_defaults() -> Mapping[str, Any]:
+    return ProjectSettings().model_dump(mode="json")
+
+
+def system_defaults() -> Mapping[str, Any]:
+    return SystemSettings().model_dump(mode="json")
+
+
+def deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> Any:
+    """Recursive mapping merge; override wins at the leaves."""
+
+    if not isinstance(base, dict) or not isinstance(override, dict):
+        return _copy(override)
+    merged: MutableMapping[str, Any] = dict(base)
+    for key, value in override.items():
+        if key in merged and isinstance(merged[key], dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = _copy(value)
+    return merged
+
+
+def _copy(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value
+
+
+def _env_overlay() -> Mapping[str, Any]:
+    """KABANAI_GROUP__KEY env overrides (nested via a double underscore)."""
+
+    overlay: dict[str, Any] = {}
+    for name, raw in os.environ.items():
+        if not name.startswith(ENV_PREFIX) or ENV_NESTED_DELIMITER not in name:
+            continue
+        dotted = name.removeprefix(ENV_PREFIX).lower().replace(ENV_NESTED_DELIMITER, ".")
+        node = overlay
+        parts = dotted.split(".")
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = _scalar(raw)
+    return overlay
+
+
+def _scalar(raw: str) -> Any:
+    if raw.lower() in ("true", "false"):
+        return raw.lower() == "true"
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+    try:
+        return float(raw)
+    except ValueError:
+        pass
+    if raw.startswith("["):
+        return json.loads(raw)
+    return raw
+
+
+def system_mapping(path: str | None = None) -> Mapping[str, Any]:
+    """System config: kabanai.toml (docs/09) plus KABANAI_* env overrides."""
+
+    resolved = path or os.environ.get(SYSTEM_CONFIG_PATH_ENV, DEFAULT_SYSTEM_CONFIG_PATH)
+    merged: dict[str, Any] = {}
+    if os.path.isfile(resolved):
+        with open(resolved, "rb") as handle:
+            merged = deep_merge(merged, tomllib.load(handle))
+    return deep_merge(merged, _env_overlay())
+
+
+def resolve_system_settings(path: str | None = None) -> SystemSettings:
+    """System-scoped settings (docs/09 "Server-scoped constants"): file + env over defaults."""
+
+    return SystemSettings.model_validate(deep_merge(system_defaults(), system_mapping(path)))
+
+
+def resolve_project_settings(project_json: Mapping[str, Any] | None = None) -> ProjectSettings:
+    """Full deep-merge chain, validated against the settings model."""
+
+    merged = deep_merge(system_mapping(), project_json or {})
+    merged = deep_merge(project_defaults(), merged)
+    return ProjectSettings.model_validate(merged)

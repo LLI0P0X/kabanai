@@ -1,0 +1,48 @@
+[project]
+name = "kabanai"
+version = "0.1.0"
+description = "Kanban board where AI agents are the primary workers and humans are the escalation layer"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi",
+  "starlette",
+  "uvicorn",
+  "sqlalchemy[asyncio]>=2.0",
+  "aiosqlite",
+  "alembic",
+  "pydantic>=2",
+  "pydantic-settings",
+  "mcp",
+  "sse-starlette",
+  "httpx",
+  "pytest",
+  "pytest-asyncio",
+  "anyio",
+  "ruff",
+  "pyright",
+]
+
+[project.scripts]
+kabanai = "kabanai.cli:main"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+include = ["kabanai*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+# `B011`/`B024` (subprocess rules) stay selected: the server must not run git.
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PIE"]
+
+[tool.pyright]
+pythonVersion = "3.13"
