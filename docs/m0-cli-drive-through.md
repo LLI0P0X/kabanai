@@ -59,7 +59,9 @@ rather than by prose:
 
 KBN-9 landed as commit `kaban(KBN-9): M0 layer — app assembly, REST
 transports, docs-as-schema tests` on branch
-`kaban/KBN-9-commit-m0-layer`; KBN-1..KBN-7 and KBN-10 are the M1 work, left
+`kaban/KBN-9-commit-m0-layer`. KBN-9 was walked to `done` through the same verbs
+the same day — its branch really merged, and `uv run pytest -q` was reported ok
+from a run that really passed. KBN-1..KBN-7 and KBN-10 are the M1 work, left
 `backlog` because M1 has not started.
 
 ## KBN-8 through the seven stages
@@ -108,6 +110,36 @@ $ uv run kabanai card move KBN-8 --to done --actor maint --reason "…"
 satisfies the docs/02 gate that a card cannot be `done` unless the ledger
 records a merged branch for it.
 
+## KBN-9 walked the same way
+
+The card for the layer itself got its own walk, so the board says the same thing
+the git history says. Same seven verbs, `maint` reviewing again:
+
+```console
+$ uv run kabanai card move KBN-9 --to refinement --actor lliopox --reason "…"
+$ uv run kabanai card move KBN-9 --to ready --actor lliopox --reason "…"
+$ uv run kabanai attempt claim KBN-9 --actor lliopox
+{"key": "KBN-9", "attempt": "01M600MA89AV2QKX37SG89ZH3R", "stage": "in_progress",
+ "lease_expires_at": "2026-11-04T01:05:11.945032+00:00"}
+$ uv run kabanai branch link KBN-9 kaban/KBN-9-commit-m0-layer --base main --actor lliopox
+{"branch": "kaban/KBN-9-commit-m0-layer", "base": "main", "status": "open"}
+$ uv run pytest -q
+32 passed in 1.36s
+$ uv run kabanai attempt complete 01M600MA89AV2QKX37SG89ZH3R --outcome success \
+    --verification 'uv run pytest -q|true|32 passed, no skips and no failures'
+{"attempt": "01M600MA89AV2QKX37SG89ZH3R", "status": "completed", "outcome": "success"}
+$ uv run kabanai card move KBN-9 --to review_queue --actor lliopox --reason "…"
+{"key": "KBN-9", "stage": "review_queue"}
+$ uv run kabanai card move KBN-9 --to in_review --actor maint --reason "…"
+{"key": "KBN-9", "stage": "in_review"}
+$ uv run kabanai branch report KBN-9 kaban/KBN-9-commit-m0-layer merged --actor lliopox \
+    f78532450a14346e6ccf4d5df309e0d1dcd6eae7
+{"branch": "kaban/KBN-9-commit-m0-layer", "status": "merged",
+ "head_sha": "f78532450a14346e6ccf4d5df309e0d1dcd6eae7"}
+$ uv run kabanai card move KBN-9 --to done --actor maint --reason "…"
+{"key": "KBN-9", "stage": "done"}
+```
+
 ## Refusals the drive proves are real
 
 Each of these was hit while driving the board and is the services' own code,
@@ -123,12 +155,16 @@ rendered once by the app:
 
 ## What the ledger ended up carrying
 
-- `cards`: KBN-8 `done`; KBN-1..KBN-7, KBN-9, KBN-10 `backlog`; PKB-1 `backlog`.
-- `card_branches`: `kaban/KBN-8-cli-drive-through`, base `main`, status
-  `merged`, `head_sha` the head of that branch as reported by hand. This repo
-  has no remote, so `pushed` was never claimed — the ledger goes
-  `open` → `merged` and says so.
-- `attempts`: one row, `status completed`, `outcome success`, the declared
+- `cards`: KBN-8 and KBN-9 `done` (both walked through the seven stages, each
+  with its own branch report); KBN-1..KBN-7 and KBN-10 `backlog`; PKB-1 `backlog`.
+- `card_branches`: `kaban/KBN-8-cli-drive-through` and
+  `kaban/KBN-9-commit-m0-layer`, both base `main`, both status
+  `merged`, each `head_sha` reported by hand. This repo has no remote, so
+  `pushed` was never claimed — the ledger goes `open` → `merged` and says so.
+- `attempts`: two rows, both `status completed`, both `outcome success`, each
+  carrying the verification command it declared reported ok with an `output_ref`
+  that states what actually printed at close time (`stage: in_progress` for
+  KBN-8; the `done` gate is the merged branch row, not that command's output).
   verification command reported ok with an `output_ref` that states what it
   actually printed at close time (`stage: in_progress`; the `done` gate is the
   merged branch row, not that command's output).
