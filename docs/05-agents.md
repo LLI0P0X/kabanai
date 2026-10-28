@@ -13,6 +13,11 @@ TTL and no heartbeat). Levels gate **agents**; roles gate **humans**:
 | `member` | claim cards, move own cards, comment |
 | `viewer` | read-only |
 
+The `owner` is the human named when the project is created (`project add
+--owner`); every other human joins the project as `member`, or with the role
+named when they were added. Roles are assigned by the server — an agent's own
+claim of a role is never trusted (nor is its claim of a level).
+
 ## Agent levels
 
 | Level | Typical profile | Allowed |
@@ -69,7 +74,8 @@ level → raise `min_level`; above max agent level →
 `needs_human`. See 02 for the failure-class routing table. Neither the
 agent nor any future runner special-cases this — the server simply stops
 offering the card to under-leveled agents. This keeps the budget logic in
-one place.
+one place. Attempts a human produced never feed the ladder (02): a human has
+no level to be escalated to.
 
 ## Runner wrapper contract (target state — MVP runs runner-less, see below)
 

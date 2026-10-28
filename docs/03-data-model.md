@@ -194,7 +194,10 @@ CREATE TABLE api_tokens (
   id             TEXT PRIMARY KEY,
   actor_id       TEXT NOT NULL REFERENCES actors(id),
   token_hash     TEXT NOT NULL,              -- sha256 of the raw token; raw shown once
-  project_scopes TEXT NOT NULL DEFAULT '[]', -- JSON array of project ids
+  project_scopes TEXT NOT NULL DEFAULT '[]', -- JSON array of scopes,
+                                             -- each naming something: "project:<id>"
+                                             -- for board tools, "jobs:<kind>"
+                                             -- for job services (06)
   created_at     TEXT NOT NULL,
   expires_at     TEXT,
   revoked_at     TEXT
@@ -239,6 +242,16 @@ CREATE INDEX idx_links_to       ON card_links (to_card, type);
   part of the spec landed (normally followed by `split_card`, M2); partial
   counts against the attempt budget unless a reviewer later accepts it.
   `stage_from` is written at claim and read only by `get_attempts`.
+- **Every event row is project-scoped.** `events.project_id` is not null for
+  every registered type, including the `actor.*` and `skill.*` families: an
+  actor may be shared across projects, but the *act* it took happened inside
+  one of them. A cross-project feed is a union over scopes, never a schema
+  change (10-M3).
+- **Token scope vocabulary.** A scope string names something:
+  `project:<project_id>` for board tools, `jobs:<kind>` for the job services
+  of 06-jobs. Issuing a token for a project implies that project's scope; a
+  listed scope that names nothing (`project:` alone) fails when the token is
+  minted, never becomes a scope nothing can satisfy.
 - Attempt-budget counts (`failed attempts per level`) are derived by query,
   not stored — the query counts `attempts` rows whose `outcome != 'success'`
   **plus** `review.done` events with `verdict:'fail'`, which carry

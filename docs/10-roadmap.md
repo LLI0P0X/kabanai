@@ -12,7 +12,14 @@ from day one), CLI: add project/human/agent/token, create card, move
 stage, list, and `branch report <key> <branch> <state> [sha]` — the
 human-side writer of the branch ledger, which the agent's own
 `report_branch_state` call replaces at M1. Without it the `done` stage gate
-(merged branch in the ledger, 02) would be unsatisfiable by CLI alone.
+(merged branch in the ledger, 02) would be unsatisfiable by CLI alone. The
+full M0 verb set is one verb per service-layer call — `project add · human
+add · agent add · token issue · card add/show/move/comment/list/next ·
+attempt claim/complete/debrief/heartbeat/release/current/history · branch
+link/report · events show` — so a human by hand already has the moves an
+agent will ask for over MCP at M1 (`card next` is `next_task`, `attempt
+claim` is `claim_task`, `branch link` is `link_branch`). Branch verbs take
+`--actor`: the CLI has no bearer to present, so who acts is spelled out.
 Module boundaries (writes via services only, typed events) enforced from
 this milestone.
 

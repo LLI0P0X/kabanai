@@ -13,6 +13,7 @@ import secrets
 RAW_TOKEN_BYTES = 32
 PROJECT_SCOPE = "project:"
 JOBS_SCOPE = "jobs:"
+BEARER_PREFIX = "Bearer "
 
 
 def new_raw_token() -> str:
@@ -31,7 +32,33 @@ def jobs_scope(kind: str) -> str:
     return f"{JOBS_SCOPE}{kind}"
 
 
+def scope_named(scope: str) -> bool:
+    """True when a scope carries vocabulary AND names something (docs/09-security).
+
+    `project:` alone names nothing, so it is not a scope: a typo there must fail at
+    minting time, not turn into a scope nothing can ever satisfy.
+    """
+
+    return any(
+        scope.startswith(prefix) and len(scope) > len(prefix)
+        for prefix in (PROJECT_SCOPE, JOBS_SCOPE)
+    )
+
+
 def project_scopes_of(scopes: list[str]) -> list[str]:
     return [
         scope.removeprefix(PROJECT_SCOPE) for scope in scopes if scope.startswith(PROJECT_SCOPE)
     ]
+
+
+def bearer_presentation(header: str) -> str:
+    """The raw token inside an `Authorization: Bearer <api token>` header (docs/06).
+
+    A header that is not bearer-shaped presents nothing: the answer is the empty
+    string, so `authenticate` reports `UNKNOWN_TOKEN` rather than inventing a
+    code for a scheme this server does not speak.
+    """
+
+    if not header.startswith(BEARER_PREFIX):
+        return ""
+    return header.removeprefix(BEARER_PREFIX).strip()

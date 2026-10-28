@@ -29,7 +29,14 @@ from ...core.errors import (
     UNKNOWN_TOKEN,
     reject,
 )
-from ...core.tokens import new_raw_token, project_scope, project_scopes_of
+from ...core.tokens import (
+    JOBS_SCOPE,
+    PROJECT_SCOPE,
+    new_raw_token,
+    project_scope,
+    project_scopes_of,
+    scope_named,
+)
 from ...events.bus import publish
 from .events import MODULE
 from .models import (
@@ -184,14 +191,26 @@ async def issue_token(
 
     docs/05: token issuance is an owner power, and one token per agent is the
     norm — rotation means issuing a new one and revoking the old.
+
+    docs/06 amendment: issuing implies `project:<project_id>`, so minting needs no
+    scope flag to act in the issuing project. A listed scope must carry the
+    `project:` / `jobs:` vocabulary and name something, so a typo fails at minting
+    time instead of becoming a scope no call can ever satisfy.
     """
 
     actor_row = await actor(conn, actor_ref)
-    if not scopes:
-        raise reject(SCOPE_DENIED, "a token needs at least one scope")
-    listed = list(scopes)
-    if project_scope(project_id) not in listed:
-        listed = [project_scope(project_id), *listed]
+    # Issuing always carries the issuing project (docs/06 amendment: `token issue
+    # --project X` needs no `--scope` to act in X; an extra scope must name something).
+    listed = [project_scope(project_id)]
+    for scope in scopes:
+        if not scope_named(scope):
+            raise reject(
+                SCOPE_DENIED,
+                f"`{scope}` names nothing",
+                legal=[f"{PROJECT_SCOPE}<project_id>", f"{JOBS_SCOPE}<kind>"],
+            )
+        if scope not in listed:
+            listed.append(scope)
     expires_at = plus_minutes(now_text(), expires_minutes) if expires_minutes else None
     presentation = new_raw_token()
     row = await insert_token(

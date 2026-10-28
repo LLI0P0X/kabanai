@@ -5,8 +5,8 @@ another module (is a lease live? what branch state was reported?) go through
 that module's repo layer, which holds no rules — the write still belongs to
 `cards`.
 
-docs/02 draws the state machine as art; the same commit restates it as this
-transition table (EN + RU), so "legal move" is enumerable rather than inferred.
+docs/02 draws the state machine as art; this table restates it, so "legal move"
+is enumerable rather than inferred — the docs name no stage this table omits.
 Level gates (the docs/02 stage table) apply to agents; humans are gated by the
 roles docs/02 and docs/05 name instead, because humans carry no level.
 

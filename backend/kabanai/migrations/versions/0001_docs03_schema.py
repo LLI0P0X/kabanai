@@ -22,7 +22,8 @@ down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# docs/03 lines 28-206, verbatim, one statement per entry.
+# The one ```sql fence of docs/03-data-model.md, verbatim: same order, same
+# text, one statement per entry — a test compares this tuple against the docs.
 DDL: tuple[str, ...] = (
     "PRAGMA journal_mode = WAL;",
     "PRAGMA foreign_keys = ON;",
@@ -199,14 +200,17 @@ CREATE TABLE events (
   created_at TEXT NOT NULL
 );
 """,
-    "CREATE INDEX idx_events_project ON events (project_id, id);",
+    "CREATE INDEX idx_events_project ON events (project_id, id);  -- SSE cursor = events.id",
     "CREATE INDEX idx_events_card    ON events (card_id, id);",
     """
 CREATE TABLE api_tokens (
   id             TEXT PRIMARY KEY,
   actor_id       TEXT NOT NULL REFERENCES actors(id),
   token_hash     TEXT NOT NULL,              -- sha256 of the raw token; raw shown once
-  project_scopes TEXT NOT NULL DEFAULT '[]', -- JSON array of project ids
+  project_scopes TEXT NOT NULL DEFAULT '[]', -- JSON array of scopes,
+                                             -- each naming something: "project:<id>"
+                                             -- for board tools, "jobs:<kind>"
+                                             -- for job services (06)
   created_at     TEXT NOT NULL,
   expires_at     TEXT,
   revoked_at     TEXT

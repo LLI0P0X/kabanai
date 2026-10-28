@@ -4,8 +4,9 @@
 
 - **Backend: Python 3.13 + FastAPI.** SQLAlchemy 2.0 (async) + `aiosqlite`,
   Alembic for migrations, Pydantic v2 + `pydantic-settings` for config.
-  MCP served by the official `mcp` Python SDK (FastMCP, streamable HTTP)
-  wired into the same app; SSE via `sse-starlette`. `uv` for deps/env,
+  MCP served by the official `mcp` Python SDK 2.x (`MCPServer` — 2.x renamed
+  `FastMCP`, see docs/mcp-sdk-2.3.0-recipe.md), streamable HTTP, wired into
+  the same app; SSE via `sse-starlette`. `uv` for deps/env,
   `ruff` + `pyright`, `pytest`.
 - **Worker runner: same repo, separate process** (`python -m kabanai.worker`
   / console script `kabanai-worker`) — **built at M2, the MVP is
@@ -30,10 +31,14 @@ backend/kabanai/
   modules/
     projects/  actors/  cards/  attempts/  reviews/  skills/  gitops/
       each module: router.py (REST) · service.py (rules) · repo.py (SQL)
-                   · models.py · events.py (event types it emits)
-  mcp/                     # FastMCP tool defs → call module services
+                   · models.py · events.py (event types it emits: `MODULE`
+                     names the module, `EMITS` is its half of the bus's
+                     `EVENT_OWNERS` — a type no module claims is a defect)
+  mcp/                     # MCPServer tool defs → call module services
   events/                  # bus: in-process pub/sub now, adapter interface
-  core/                    # db, config, ulid, token hashing, errors, limits
+  core/                    # db, config, ulid, token hashing (+ the
+                           #   *presentation* of a bearer: actor, scopes,
+                           #   level, role), errors, limits
 worker/kabanai_worker/     # runner wrapper (05 contract), MCP client
 frontend/                  # React + TS
 ```
@@ -47,7 +52,12 @@ Split rules (obey from M0 so they are cheap forever):
 2. **Side effects flow through the event bus.** Modules publish typed
    events (`card.moved`, `attempt.debriefed`, …); SSE, audit rows and any
    future consumer are subscribers. Swapping the in-process bus for Redis
-   Streams / NATS is one adapter.
+   Streams / NATS is one adapter. The bus checks ownership before it writes:
+   a type registered to another module — or carrying a payload that is not
+   the registered shape — raises rather than gets filed quietly. A refreshed
+   lease is an act too: `lease.touched` belongs to `attempts` (a lease is a
+   live attempt row, 05-leases), so every lease-refreshing call shows up in
+   the feed.
 3. MCP and REST are thin transports over the same services — they are
    already network boundaries, so an extracted service keeps the same
    public interface for its consumers.
@@ -87,7 +97,12 @@ UI can render settings from the schema.
 | `domain.default` | `code` | card domain unless set |
 
 Server-scoped constants, same mechanism: `housekeeping.tick_s` (30) — the
-lease-housekeeping tick, which must exist in the runner-less MVP.
+lease-housekeeping tick, which must exist in the runner-less MVP;
+`core.limits.FALLBACK_CHARS_PER_TOKEN` (4) — the chars-per-token ceiling used
+when a project configures no tokenizer (04-card-spec: an estimate that errs
+high, never low); `REFUSAL_STATUS` (403, the composition root's
+`main.py`) — the HTTP status a REST transport carries a service-layer refusal
+in (06-mcp-api: the body is the contract).
 
 Worker-side constants (they only matter once the wrapper exists, M2):
 `worker.idle_backoff_s` (300), `worker.heartbeat_min` (10),

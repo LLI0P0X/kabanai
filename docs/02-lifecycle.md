@@ -44,7 +44,12 @@ Rules:
 - Blocked is expressed by a `blocked_by` link to another card, not a flag.
   `next_task` and `list_cards(ready)` must exclude any card with an
   unresolved `blocked_by` link (link target not `done`).
-- Only the lease holder can move a card out of `in_progress`.
+- Leaving `in_progress` belongs to the live lease. When there is no live
+  lease — expired or released — the server falls back to the actor that
+  recorded the last attempt: an expired lease would otherwise leave the card
+  stuck in the stage it died in, with nobody able to close it. Any other
+  actor is refused: `STALE_LEASE` while another lease is live,
+  `NOT_LEASE_HOLDER` otherwise.
 - A reviewer may not be the same actor that produced the attempt.
 - Entering `review_queue` requires `complete_attempt` with
   `outcome=success` and recorded verification results where commands exist.
@@ -61,7 +66,7 @@ determines where the card lands and what escalates:
 | `spec_unclear` | `refinement` | Debrief text is prepended for the refiner |
 | `too_hard` | `ready` | Counts against level attempt budget (below) |
 | `test_fail` | `ready` | Verification output pointer stored |
-| `env` | `ready` | Infra fix card auto-created if one is missing; original card gets `blocked_by` it |
+| `env` | `ready` | An open card labeled `infra-fix` is reused, else one is created (`guidance.infra_fix_title`, `escalation.infra_fix_min_level`); the original card gets `blocked_by` it |
 | `access` | `ready` + `needs_human` | Admin notified in event feed |
 | `timeout` | `ready` | Lease expired path, auto-debrief |
 | `other` | `ready` | Counts against budget |
@@ -71,6 +76,10 @@ determines where the card lands and what escalates:
 - Per (card, level): `escalation.attempt_budget_per_level` failed attempts
   (default **2**) before escalation. Counted from `attempts` rows, reset
   when `min_level` changes.
+- Only attempts an **agent** produced count towards escalation. A human's
+  failed attempt is recorded like any other — but there is no level ladder to
+  escalate a human along, and taking the card again is their own decision, so
+  the server raises nothing and sets no `needs_human` on their behalf.
 - On budget exhaustion at level L: card's `min_level` is raised to L+1 and an
   escalation event is recorded.
 - If `min_level` would exceed the highest agent level, `needs_human` is set

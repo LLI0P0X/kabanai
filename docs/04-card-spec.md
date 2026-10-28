@@ -20,7 +20,12 @@ earn its tokens.
    1200), description ≤ `limits.description_words` (default 400), inlined
    history = latest `limits.debriefs_in_payload` debriefs (default 3).
    Over-cap payloads are **rejected with `BUDGET`**, never silently
-   truncated — the producer must compress.
+   truncated — the producer must compress. The count is taken over the
+   serialized payload the tool would have returned, with the project's
+   tokenizer when one is configured and otherwise the documented ceiling
+   (`core.limits.FALLBACK_CHARS_PER_TOKEN`, 4 characters per token): an
+   estimate that errs high, never low. The refusal quotes both the measured
+   count and the cap, so a producer knows what to compress and resends.
 
 ## Field reference
 

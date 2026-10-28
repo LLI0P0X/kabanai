@@ -8,6 +8,20 @@ being L2 is never trusted.
 
 Every mutating tool writes an `events` row and bumps `cards.updated_at`.
 
+## Two doors, one service layer
+
+The same app also serves a REST surface — one router per module. **At M0/M1 that
+surface is read-only**: a GET per module, authenticated through the same
+`authenticate` the MCP door uses, so a web UI can render a board before M3
+gives it a login. Writes reach the board through the CLI (a human by hand) and
+through MCP tools (an agent by token). A refusal rides HTTP `403` carrying the
+error body named below: the status is the transport's choice, the body is the
+contract, and both doors render the services' own codes unchanged.
+
+`core/tokens.py` carries the *presentation* of a bearer — who it authenticates
+as, which project scopes it reaches, its level and role — so `whoami` over MCP
+and `GET /whoami` over REST answer from one place, not from two guesses.
+
 ## Tools
 
 | Tool | Min level | Args → effect |
@@ -37,12 +51,34 @@ Every mutating tool writes an `events` row and bumps `cards.updated_at`.
 
 - **Errors** are structured: `{error: {code, message, legal?}}` with codes
   `NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER,
-  STALE_LEASE, UNKNOWN_CARD, BUDGET`. `STALE_LEASE` means someone else
-  holds the lease now — the agent must stop and re-read the card.
+  STALE_LEASE, UNKNOWN_CARD, BUDGET`, plus the ones the transports need to
+  name an id rather than guess: `UNKNOWN_ATTEMPT`, `UNKNOWN_ACTOR`,
+  `UNKNOWN_PROJECT`, `UNKNOWN_TOKEN` (bearer the door could not map to an
+  actor), `SCOPE_DENIED` (valid token, does not reach that project),
+  `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
+  collides with state already recorded — duplicate name, self-referencing
+  branch base). `STALE_LEASE` means someone else holds the lease now — the
+  agent must stop and re-read the card.
+- **Declared, not built.** `create_subtask`, `split_card`, `record_review`
+  and `request_merge` keep their signatures above — cards and 02/07 prose
+  already reference them — and answer `NOT_IMPLEMENTED` until M2 builds the
+  service behind each. A tool that answers `NOT_IMPLEMENTED` writes nothing.
+- **`blocked_by` is a link, not a flag.** `flag_card(set: {blocked_by: key})`
+  writes a `card_links` row of type `blocked_by` (02 says blocked is a link);
+  the flags `needs_human`, `risk`, `suggest_split` are what `clear` accepts.
 - **Idempotency**: `claim_task` and `complete_attempt` are idempotent per
   `(attempt_id)` — safe to retry after network failure.
 - **No raw SQL, no direct table access** through MCP. Everything goes
   through tools so invariants (leases, state machine, levels) hold.
+- **Declared, not built.** `create_subtask`, `split_card`, `record_review`
+  and `request_merge` keep their signatures in the table above — the cards
+  and 02/07 prose already reference them — but answer `NOT_IMPLEMENTED` until
+  M2 builds the service behind each. A tool that answers `NOT_IMPLEMENTED`
+  writes nothing: it is a declared boundary, not a partial rule.
+- **`blocked_by` is a link, not a flag.** `flag_card` with
+  `set: {blocked_by: card_key}` writes a `card_links` row of type
+  `blocked_by` (02-lifecycle: blocked is expressed by a link). The flags
+  `needs_human`, `risk`, `suggest_split` are what `clear` accepts.
 - **Agents use plain terminal git, never MCP git tools** (there are none).
   MCP grants merge *authorization* (`request_merge`) and ingests *reported
   state* (`report_branch_state`). Who physically pushes/merges: the agent
