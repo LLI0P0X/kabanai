@@ -2,9 +2,10 @@
 
 Three tiers, all against a real board, a real bearer and a real MCP client:
 
-* discovery — the door offers exactly the tools M1 builds, in docs/06's table
-  order, and none of the four declared boundaries; the amended rows' argument
-  shapes are what the client reads back as a schema;
+* discovery — the door offers the whole docs/06 table, in its order: the 16 tools
+  M1 builds, the four declared boundaries installed alongside them since KBN-7 and
+  answering the named refusal (tests/test_boundary_tools.py reads those refusals),
+  and the amended rows' argument shapes are what the client reads back as a schema;
 * equality — `list_cards`, `get_card` and `get_card_raw` over the wire answer
   byte-for-byte what the service layer answers, so the door is a transport over
   one service layer rather than a second implementation (docs/06, docs/09);
@@ -36,8 +37,10 @@ from kabanai.modules.cards.service import find_card, list_rows, payload, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-#: The 16 tools M1 installs, in the order of docs/06's table.
-M1_TABLE = [
+#: docs/06's whole table, in the doc's own order: the 16 tools M1 builds and the
+#: four declared boundaries KBN-7 installs beside them, so a client discovers the
+#: gap instead of guessing that a missing tool is a bug.
+DOCS06_TABLE = [
     "whoami",
     "next_task",
     "claim_task",
@@ -52,11 +55,17 @@ M1_TABLE = [
     "post_debrief",
     "add_comment",
     "flag_card",
+    "create_subtask",
+    "split_card",
     "link_branch",
+    "record_review",
+    "request_merge",
     "report_branch_state",
 ]
 #: docs/06's "Declared, not built": declared until M2 builds the service behind
-#: each, so a door that installed one would be offering a rule it cannot enforce.
+#: each. They are installed, and answer that named refusal instead of a rule —
+#: tests/test_boundary_tools.py reads those four refusals and proves the board stays
+#: silent across them.
 DECLARED_NOT_BUILT = frozenset({"create_subtask", "split_card", "record_review", "request_merge"})
 
 
@@ -116,14 +125,19 @@ async def _actor_id(name: str) -> str:
         return (await actor_of(conn, name)).id
 
 
-async def test_the_door_offers_exactly_the_tools_m1_builds() -> None:
-    """Discovery is the registry: docs/06's table, in its order, boundaries absent."""
+async def test_the_door_offers_every_row_of_the_table_it_declares() -> None:
+    """Discovery is the registry: docs/06's table, in its order, boundaries installed.
+
+    A boundary is offered on purpose: a client that cannot discover it guesses a
+    missing tool is a bug, while a discovered one answers the named refusal and
+    writes nothing (tests/test_boundary_tools.py reads those refusals).
+    """
 
     async with Client(Door().server, raise_exceptions=True) as client:
         offered = [tool.name for tool in (await client.list_tools()).tools]
-    assert offered == M1_TABLE, "the door's registry and docs/06's table must agree, in order"
-    built_boundaries = [name for name in DECLARED_NOT_BUILT if name in offered]
-    assert not built_boundaries, f"a declared boundary reached the door: {sorted(built_boundaries)}"
+    assert offered == DOCS06_TABLE, "the door's registry and docs/06's table must agree, in order"
+    missing = [name for name in DECLARED_NOT_BUILT if name not in offered]
+    assert not missing, f"a declared boundary hid behind the door: {missing}"
 
 
 async def test_the_amended_rows_reach_the_schema_the_client_reads() -> None:

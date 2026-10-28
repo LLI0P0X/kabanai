@@ -12,10 +12,11 @@ A refusal is rendered here, once: the SDK swallows an unhandled exception into
 letting `Rejected` escape would lose the code, the message and the `legal` set the
 docs name as the contract.
 
-`TOOLS` is the registry the door installs, in the order of the docs/06 table — the
-tools M1 builds. The four declared boundaries of that table (`create_subtask`,
-`split_card`, `record_review`, `request_merge`) come with KBN-7; a door without a
-tool simply does not offer it.
+`TOOLS` is the registry the door installs, in the order of the docs/06 table. The four
+declared boundaries of that table (`create_subtask`, `split_card`, `record_review`,
+`request_merge`) are installed as well, so a client discovers the boundary instead of
+guessing that a missing tool is a bug: 16 tools act and 4 answer the named refusal
+without reading the board.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from collections.abc import Callable
 from mcp.server.auth.middleware.auth_context import get_access_token
 
 from ..core.db import readonly, transaction
-from ..core.errors import UNKNOWN_PROJECT, Rejected, refusal, reject
+from ..core.errors import NOT_IMPLEMENTED, UNKNOWN_PROJECT, Rejected, refusal, reject
 from ..modules.actors.service import authenticate, present
 from ..modules.attempts.service import claim, complete, find_attempt, history
 from ..modules.attempts.service import heartbeat as touch_lease
@@ -480,6 +481,84 @@ async def report_branch_state(
         return refusal(exc)
 
 
+def _boundary(name: str, builds: str) -> dict[str, object]:
+    """The one answer a declared boundary gives: `NOT_IMPLEMENTED`, and nothing else.
+
+    docs/06 keeps the four signatures so cards and the 02/07 prose can name them, and
+    says a tool that answers `NOT_IMPLEMENTED` writes nothing. A boundary therefore
+    resolves no names and reads no board — checking its arguments here would be a
+    partial rule, and that is exactly what the doc says a boundary is not.
+    """
+
+    return refusal(
+        reject(
+            NOT_IMPLEMENTED,
+            f"{name} is a declared boundary until {builds}; nothing was written",
+        )
+    )
+
+
+async def create_subtask(
+    parent_key: str,
+    title_en: str,
+    description_en: str,
+    priority: int,
+    domain: str,
+    acceptance: list[dict] | None = None,
+) -> dict[str, object]:
+    """docs/06 `create_subtask`: declared, not built until M2.
+
+    `{parent_key, title_en, description_en, acceptance?, priority, domain}` → a new card
+    key, inheriting stage sensibly from the parent (docs/06 wording). Minting a child
+    card is a cards rule an L2 refiner owns (docs/02), so it lands with M2.
+    """
+
+    return _boundary("create_subtask", "M2")
+
+
+async def split_card(
+    card_key: str,
+    children: list[dict],
+    keep: str,
+) -> dict[str, object]:
+    """docs/06 `split_card`: declared, not built until M2.
+
+    `{card_key, children: [...], keep: "none|summary"}` — "the refinement tool par
+    excellence" in docs/06's own words: it would atomically create children and mark the
+    parent with `split_from` links, which is a cards rule M2 builds.
+    """
+
+    return _boundary("split_card", "M2")
+
+
+async def record_review(
+    card_key: str,
+    attempt_id: str,
+    items: list[dict],
+    verdict: str,
+) -> dict[str, object]:
+    """docs/06 `record_review`: declared, not built until M2.
+
+    `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → the card moves per
+    the docs/02 review rules, min level 2 for an agent or maintainer+ for a human. The
+    review that decides those moves is a service M2 writes.
+    """
+
+    return _boundary("record_review", "M2")
+
+
+async def request_merge(card_key: str) -> dict[str, object]:
+    """docs/06 `request_merge`: declared, not built until M2.
+
+    `{card_key}` → a merge contract `{base, branch}`. Granting one means checking
+    review-passed and merge order (docs/07); the merge itself is executed and *reported*
+    outside the server either way, so only the grant is missing here.
+    """
+
+    return _boundary("request_merge", "M2")
+
+
+#: docs/06's table, all 20 rows in the doc's order: 16 act, 4 declare a boundary.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
@@ -495,6 +574,10 @@ TOOLS: list[Callable[..., object]] = [
     post_debrief,
     add_comment,
     flag_card,
+    create_subtask,
+    split_card,
     link_branch,
+    record_review,
+    request_merge,
     report_branch_state,
 ]

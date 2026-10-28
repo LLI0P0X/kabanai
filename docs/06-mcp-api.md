@@ -48,11 +48,11 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `post_debrief` | 1 | `{attempt_id, failure_class, summary (within `limits.debrief_summary_tokens`), pointers, suggestion?}` → closes attempt as failure, applies routing (02 table) |
 | `add_comment` | 1 | `{card_key, text}` → event `comment.added` |
 | `flag_card` | 1 to set, human to clear `needs_human` | `{card_key, set?: {needs_human, risk, suggest_split, blocked_by: card_key}, clear?: [...]}` |
-| `create_subtask` | 2 | `{parent_key, title_en, description_en, acceptance?, priority, domain} → new card key` (stage inherited sensibly: from `refinement` parent → `ready`) |
-| `split_card` | 2 | `{card_key, children: [...], keep: "none|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence |
+| `create_subtask` | 2 | `{parent_key, title_en, description_en, acceptance?, priority, domain} → new card key` (stage inherited sensibly: from `refinement` parent → `ready`). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
+| `split_card` | 2 | `{card_key, children: [...], keep: "none|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `link_branch` | 1 | `{card_key, branch, base}` → registers in `card_branches` (stacked branch when base is another card branch, 07) |
-| `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → moves card per 02-review rules |
-| `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`; the merge/push is then executed and reported — by the agent itself in the runner-less MVP, by the wrapper once it exists (07-merge) |
+| `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → moves card per 02-review rules. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
+| `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`; the merge/push is then executed and reported — by the agent itself in the runner-less MVP, by the wrapper once it exists (07-merge). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `report_branch_state` | 1 | `{card_key, branch, state: pushed\|merged\|abandoned, head_sha?}` → updates the `card_branches` ledger; in the runner-less MVP the agent posts it itself, later it becomes a wrapper duty |
 
 ## Conventions
@@ -66,14 +66,9 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
   collides with state already recorded — duplicate name, self-referencing
   branch base). `STALE_LEASE` means someone else holds the lease now — the
-  agent must stop and re-read the card.
-- **Declared, not built.** `create_subtask`, `split_card`, `record_review`
-  and `request_merge` keep their signatures above — cards and 02/07 prose
-  already reference them — and answer `NOT_IMPLEMENTED` until M2 builds the
-  service behind each. A tool that answers `NOT_IMPLEMENTED` writes nothing.
-- **`blocked_by` is a link, not a flag.** `flag_card(set: {blocked_by: key})`
-  writes a `card_links` row of type `blocked_by` (02 says blocked is a link);
-  the flags `needs_human`, `risk`, `suggest_split` are what `clear` accepts.
+  agent must stop and re-read the card. `NOT_IMPLEMENTED` — the answer docs/06's
+  four declared boundaries give until M2 — is the one code that carries no
+  `details` and no `legal`: the answer read no board, so it can name nothing.
 - **Idempotency**: `claim_task` and `complete_attempt` are idempotent per
   `(attempt_id)` — safe to retry after network failure.
 - **Closing belongs to the producer.** `complete_attempt`, `post_debrief` and
@@ -87,9 +82,16 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   through tools so invariants (leases, state machine, levels) hold.
 - **Declared, not built.** `create_subtask`, `split_card`, `record_review`
   and `request_merge` keep their signatures in the table above — the cards
-  and 02/07 prose already reference them — but answer `NOT_IMPLEMENTED` until
-  M2 builds the service behind each. A tool that answers `NOT_IMPLEMENTED`
-  writes nothing: it is a declared boundary, not a partial rule.
+  and 02/07 prose already reference them — and are installed on the door, so a
+  client discovers the boundary instead of guessing that a missing tool is a bug.
+  They answer `NOT_IMPLEMENTED` until M2 builds the service behind each, and read
+  no board at all: an argument checked there would be a partial rule, and the doc
+  promises a boundary is not one. A tool that answers `NOT_IMPLEMENTED` writes
+  nothing.
+  The level and role gates those four rows declare are *not* enforced at the
+  boundary: an L1 agent calling `record_review` gets `NOT_IMPLEMENTED`, not
+  `LEVEL_REQUIRED` — a refusal either way, never a silent pass, and docs/05's
+  sentence about that call becomes true with the review service in M2.
 - **`blocked_by` is a link, not a flag.** `flag_card` with
   `set: {blocked_by: card_key}` writes a `card_links` row of type
   `blocked_by` (02-lifecycle: blocked is expressed by a link). The flags
