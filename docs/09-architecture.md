@@ -75,14 +75,17 @@ Every operational constant is a **named setting**, resolved by deep-merge:
 (`core.config.ProjectSettings`) so the full surface is discoverable and the
 UI can render settings from the schema.
 
-One env namespace feeds both roles, so the chain is one layer deep **per role**:
-`KABANAI_LIMITS__CARD_PAYLOAD_TOKENS` names a project-scoped key and must not be
-rejected as an extra input when the system settings are read. The system read
-keeps only the groups `SystemSettings` declares — `housekeeping`, `worker`,
-`serving` — and the project layer is the one that validates the rest, against
-its own closed model. A group neither role declares still fails loudly. The
-split is `core.config.SYSTEM_GROUPS`, derived from the model, not a list of
-names copied into a service.
+One env namespace feeds both roles, so the chain is one layer deep **per role**,
+and the cut runs both ways: `KABANAI_LIMITS__CARD_PAYLOAD_TOKENS` names a
+project-scoped key and must not be rejected as an extra input when the system
+settings are read, while `KABANAI_HOUSEKEEPING__TICK_S` names a server-scoped
+one and must not be rejected when a project's settings are read — the lease
+sweep's own tests set it, and a project read that failed on it would strand
+every card. `core.config.SYSTEM_GROUPS`, derived from the model rather than a
+list of names copied into a service, is the split both reads make: the system
+read keeps only those groups, the project read keeps only the groups
+`ProjectSettings` declares. A group neither role declares still fails loudly,
+against the closed model.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -106,7 +109,9 @@ names copied into a service.
 | `domain.default` | `code` | card domain unless set |
 
 Server-scoped constants, same mechanism: `housekeeping.tick_s` (30) — the
-lease-housekeeping tick, which must exist in the runner-less MVP;
+lease-housekeeping tick, which must exist in the runner-less MVP, and whose
+non-positive value is the documented test hook (the house sweeps once and stops,
+so a lease-expiry test can watch one sweep without waiting for a tick);
 `serving.mcp_path` (`/mcp`) and `serving.origin` (`http://board.local`) — where
 the MCP door answers and the audience a bearer is presented to, read once when a
 door is built, because a mount path and an audience are structural, not per-call

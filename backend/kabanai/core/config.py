@@ -246,11 +246,13 @@ def system_mapping(path: str | None = None) -> Mapping[str, Any]:
     return deep_merge(merged, _env_overlay())
 
 
-#: One `KABANAI_*` namespace feeds two models (docs/09's chain is one layer deep
-#: per role): `KABANAI_LIMITS__CARD_PAYLOAD_TOKENS` names a project-scoped key, so
-#: the system read must not reject it as an extra input — the project layer is the
-#: one that reads it. A group neither model declares still fails there, against
-#: the closed `ProjectSettings` (docs/09: config typos fail loudly).
+#: One `KABANAI_*` namespace feeds two models, so each read keeps only the layer
+#: its own role owns (docs/09's chain is one layer deep per role): the system read
+#: takes `SYSTEM_GROUPS` alone, so a project-scoped key is not an extra input
+#: there; the project read drops the same groups, so a server-scoped key is not
+#: an extra input there either — `KABANAI_HOUSEKEEPING__TICK_S` names the sweep's
+#: own tick, and every project read would otherwise fail against the closed
+#: `ProjectSettings`. A group neither model declares still fails loudly.
 SYSTEM_GROUPS = frozenset(SystemSettings.model_fields)
 
 
@@ -264,8 +266,16 @@ def resolve_system_settings(path: str | None = None) -> SystemSettings:
 
 
 def resolve_project_settings(project_json: Mapping[str, Any] | None = None) -> ProjectSettings:
-    """Full deep-merge chain, validated against the settings model."""
+    """The board's own layer of the chain: system config over a project's JSON.
 
-    merged = deep_merge(system_mapping(), project_json or {})
+    The server-scoped groups are read at the other end (`resolve_system_settings`),
+    so they are cut before the closed model validates — one env namespace carries
+    both roles, and a server key reaching this read would fail every project.
+    """
+
+    board_layer = {
+        group: value for group, value in system_mapping().items() if group not in SYSTEM_GROUPS
+    }
+    merged = deep_merge(board_layer, project_json or {})
     merged = deep_merge(project_defaults(), merged)
     return ProjectSettings.model_validate(merged)
