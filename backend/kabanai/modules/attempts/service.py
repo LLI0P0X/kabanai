@@ -2,8 +2,10 @@
 docs/06).
 
 One module owns every write to `attempts` and every lease decision: claim
-(guard-query + insert in one transaction, per-card asyncio lock — docs/05
-promises exactly one winner among racing claimants), heartbeat, close, debrief
+(guard-query + insert in one transaction whose write lock SQLite took at open —
+docs/05 promises exactly one winner among racing claimants, and docs/09-enforcement
+names `BEGIN IMMEDIATE` as the mechanism, because the cross-process half of that
+promise is the lock's, not the asyncio mutex's), heartbeat, close, debrief
 routing (docs/02 table), hand release, housekeeping expiry, and the attempt
 budget that raises `min_level`. Transports call these; they hold no rules.
 
@@ -37,7 +39,7 @@ from ...core.errors import (
     UNKNOWN_ATTEMPT,
     reject,
 )
-from ...core.limits import require_count, require_tokens
+from ...core.limits import has_room, require_room, require_tokens
 from ...core.locks import guard
 from ...events.bus import feed, publish
 from ..actors.service import (
@@ -104,6 +106,10 @@ ROUTING_STAGE: Mapping[str, str] = {
 INFRA_FIX_LABEL = "infra-fix"
 FAILURE_CLASS_TIMEOUT = "timeout"
 
+#: The cap `claim_task` refuses against and `next_task` filters against: one
+#: subject name, so both callers read one rule (docs/05-pickup, docs/09-config).
+ACTOR_LEASES_SUBJECT = "actor.live_leases"
+
 
 async def find_attempt(conn, ref: str) -> AttemptRow:
     found = await attempt_find(conn, ref)
@@ -126,6 +132,20 @@ async def lease_of(conn, *, project_id: str, actor_id: str) -> AttemptRow | None
     return None
 
 
+async def _live_leases(conn, *, actor_id: str) -> tuple[int, int]:
+    """(live leases the actor holds, that actor's effective cap).
+
+    docs/05-pickup puts the cap in the filter list ("fewer live leases than its
+    effective `max_concurrent_attempts`"); the two callers cut that same fact
+    differently — `claim_task` named a card and gets `BUDGET`, `next_task` names
+    none and answers `NO_TASK`. The pair lives here so they cannot drift.
+    """
+
+    return await live_count(conn, actor_id=actor_id), await max_concurrent_of(
+        conn, actor_id=actor_id
+    )
+
+
 async def _ttl(conn, *, project_id: str, actor_id: str) -> tuple[str, int]:
     """(expiry stamp, TTL in minutes): humans get `lease.human_ttl_days`, agents
     `lease.agent_ttl_min` (docs/05-leases; a human lease is simply longer and
@@ -141,8 +161,19 @@ async def _ttl(conn, *, project_id: str, actor_id: str) -> tuple[str, int]:
 
 async def claim(conn, *, card_ref: str, actor_id: str) -> tuple[CardRow, AttemptRow]:
     """Atomic claim (docs/05): the guard-query and the insert run in one
-    transaction under a per-card lock, so two racing claimants always produce
-    exactly one winner — the loser gets `ALREADY_CLAIMED {assignee, expires_at}`.
+    transaction whose write lock SQLite took at open, so two racing claimants
+    always produce exactly one winner — the loser gets `ALREADY_CLAIMED {assignee,
+    expires_at}`, where `assignee` is the holder's **name** (docs/06: an id in that
+    body would be a fact the caller cannot act on).
+
+    The lock that carries the cross-process half of that promise is SQLite's:
+    `core.db.transaction()` opens with `BEGIN IMMEDIATE`, so the live-lease guard
+    below is read with the write lock already held and a second claimant blocks in
+    front of its `BEGIN` rather than reading "no lease" (proven across processes by
+    `tests/test_claim_race.py`). The asyncio `guard("card", …)` only serialises
+    claimants inside one process; it cannot be the whole rule, and no index can
+    stand in for either — a dead lease still carries `status='leased'` until
+    housekeeping flips it.
 
     Re-claiming while still holding the lease is idempotent (docs/06): the live
     lease is returned and no second attempt row is written.
@@ -155,10 +186,11 @@ async def claim(conn, *, card_ref: str, actor_id: str) -> tuple[CardRow, Attempt
         if lease is not None:
             if lease.actor_id == actor_id and card.stage == "in_progress":
                 return card, lease
+            holder = await actor_of(conn, lease.actor_id)
             raise reject(
                 ALREADY_CLAIMED,
-                f"card {card.key} is leased until {lease.lease_expires_at}",
-                details={"assignee": lease.actor_id, "expires_at": lease.lease_expires_at},
+                f"card {card.key} is leased to {holder.name} until {lease.lease_expires_at}",
+                details={"assignee": holder.name, "expires_at": lease.lease_expires_at},
             )
         if card.stage != "ready":
             raise reject(
@@ -192,9 +224,8 @@ async def claim(conn, *, card_ref: str, actor_id: str) -> tuple[CardRow, Attempt
                 f"{card.key} is domain {card.domain}; the actor is restricted to {allowed}",
                 legal=allowed,
             )
-        capacity = await max_concurrent_of(conn, actor_id=actor_id)
-        held = await live_count(conn, actor_id=actor_id)
-        require_count("actor.live_leases", held, capacity)
+        held_leases, lease_cap = await _live_leases(conn, actor_id=actor_id)
+        require_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
         expires_at, _window = await _ttl(conn, project_id=card.project_id, actor_id=actor_id)
         attempt = await insert_attempt(
             conn,
@@ -656,6 +687,12 @@ async def next_task(
     docs/06 lets the caller ask for a domain (`{project?, domains?}`): the request
     narrows the actor's own domains, never widens them — an actor restricted to
     `code` asking for `docs` gets an empty queue, not a docs card.
+
+    docs/05-pickup also puts the actor's lease cap in that filter list, not in the
+    refusal list: an agent already holding `max_concurrent_attempts` live leases is
+    simply not offered a card, so it answers the plain `NO_TASK` an empty queue
+    answers. A pick that named no card has nothing to refuse; `BUDGET` belongs to
+    `claim_task`, which named one.
     """
 
     project = await find_project(conn, project_ref)
@@ -673,7 +710,15 @@ async def next_task(
             f"the requested domains {sorted(domains)} are outside the actor's {sorted(held)}",
             details={"project": project.name, "level": level, "requested": sorted(domains)},
         )
-    rows = await pickable(conn, project_id=project.id, level=level, domains=allowed or None)
+    # Capacity filters the offer rather than refusing it (docs/05-pickup): the actor
+    # at its cap sees an empty queue, and so answers the same `NO_TASK` an empty
+    # queue answers — the refusal below, not `BUDGET`.
+    held_leases, lease_cap = await _live_leases(conn, actor_id=actor_id)
+    rows = (
+        await pickable(conn, project_id=project.id, level=level, domains=allowed or None)
+        if has_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
+        else []
+    )
     if not rows:
         raise reject(
             NO_TASK,

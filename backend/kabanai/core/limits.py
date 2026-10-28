@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 
 from pydantic import BaseModel
 
-from .errors import BUDGET, reject
+from .errors import BUDGET, Rejected, reject
 
 TOKENIZER_MODULE_ENV = "KABANAI_TOKENIZER"
 TOKENIZER_ENCODE_ATTR = "encode"
@@ -58,23 +58,39 @@ class BudgetCheck(BaseModel):
     def over(self) -> bool:
         return self.measured > self.cap
 
+    def room_left(self) -> bool:
+        """Whether one more unit still fits, i.e. the cap is an exclusive bound.
 
-def require(budget: BudgetCheck) -> None:
-    """Refuse with BUDGET, never truncate."""
+        A count cap asked as a question about capacity is not the over-cap
+        question above: docs/05-pickup offers a card only to an agent holding
+        **fewer** live leases than its `max_concurrent_attempts`, so an agent
+        already at the cap has no room even though it is not over it.
+        """
 
-    if not budget.over():
-        return
+        return self.measured < self.cap
+
+
+def _refusal(budget: BudgetCheck) -> Rejected:
+    """The BUDGET refusal for a budget: the measured count and the cap, no truncation."""
+
     details: Mapping[str, object] = {
         "subject": budget.subject,
         "unit": budget.unit,
         "cap": budget.cap,
         "measured": budget.measured,
     }
-    raise reject(
+    return reject(
         BUDGET,
         f"{budget.subject} is {budget.measured} {budget.unit}; cap is {budget.cap}",
         details=details,
     )
+
+
+def require(budget: BudgetCheck) -> None:
+    """Refuse with BUDGET, never truncate."""
+
+    if budget.over():
+        raise _refusal(budget)
 
 
 def require_tokens(subject: str, value: str, cap: int) -> int:
@@ -90,6 +106,27 @@ def require_count(subject: str, value: int, cap: int) -> int:
 
     require(BudgetCheck(subject=subject, unit="count", cap=cap, measured=value))
     return value
+
+
+def has_room(subject: str, measured: int, cap: int) -> bool:
+    """Whether one more unit fits under an exclusive cap (docs/05-pickup)."""
+
+    return BudgetCheck(subject=subject, unit="count", cap=cap, measured=measured).room_left()
+
+
+def require_room(subject: str, measured: int, cap: int) -> int:
+    """Refuse when the next unit would reach the cap: the caller asked for one.
+
+    `require_count` above asks whether a measured value already exceeds the cap —
+    the question a payload asks. A caller that *wants* a unit of the cap needs the
+    exclusive question, or a cap of 1 would hand it a second lease (docs/05-pickup:
+    an offer requires **fewer** live leases than `max_concurrent_attempts`).
+    """
+
+    budget = BudgetCheck(subject=subject, unit="count", cap=cap, measured=measured)
+    if not budget.room_left():
+        raise _refusal(budget)
+    return measured
 
 
 def require_words(subject: str, value: str, cap: int) -> int:
