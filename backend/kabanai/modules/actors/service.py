@@ -38,6 +38,7 @@ from ...core.tokens import (
     scope_named,
 )
 from ...events.bus import publish
+from ..attempts.repo import live_for
 from .events import MODULE
 from .models import (
     ACTOR_KINDS,
@@ -290,6 +291,47 @@ async def authenticate(
                 legal=sorted(roles),
             )
     return actor_row
+
+
+async def present(
+    conn,
+    *,
+    presentation: str,
+    project_id: str | None = None,
+) -> dict[str, object]:
+    """The *presentation* of a bearer — one answer for both doors (docs/06 `whoami`).
+
+    docs/09 names this concept under `core/tokens` and docs/06 warns against "two
+    guesses", so REST's `GET /whoami` and the MCP `whoami` tool both call this: the
+    actor's own row keys on top, then what the bearer reaches (its scope strings,
+    the projects inside them with the role and level held there) and what it holds
+    now (its live leases). `authenticate` runs first, so a bearer nobody can use
+    never gets presented at all.
+    """
+
+    who = await authenticate(conn, presentation=presentation, project_id=project_id)
+    token = await find_token(conn, presentation)
+    if token is None:
+        raise reject(UNKNOWN_TOKEN, "the presented bearer has no token row")
+    scopes = json.loads(token.project_scopes)
+    projects = [
+        {
+            "id": scope,
+            "role": await role_of(conn, project_id=scope, actor_id=who.id),
+            "level": await level_of(conn, project_id=scope, actor_id=who.id),
+            "domains": await domains_of(conn, project_id=scope, actor_id=who.id),
+        }
+        for scope in project_scopes_of(scopes)
+    ]
+    leases = [
+        {
+            "attempt": row.id,
+            "card_id": row.card_id,
+            "lease_expires_at": row.lease_expires_at,
+        }
+        for row in await live_for(conn, actor_id=who.id)
+    ]
+    return {**who.model_dump(mode="json"), "scopes": scopes, "projects": projects, "leases": leases}
 
 
 async def role_of(conn, *, project_id: str, actor_id: str) -> str | None:

@@ -98,6 +98,10 @@ UI can render settings from the schema.
 
 Server-scoped constants, same mechanism: `housekeeping.tick_s` (30) — the
 lease-housekeeping tick, which must exist in the runner-less MVP;
+`serving.mcp_path` (`/mcp`) and `serving.origin` (`http://board.local`) — where
+the MCP door answers and the audience a bearer is presented to, read once when a
+door is built, because a mount path and an audience are structural, not per-call
+values (06-mcp-api names the route);
 `core.limits.FALLBACK_CHARS_PER_TOKEN` (4) — the chars-per-token ceiling used
 when a project configures no tokenizer (04-card-spec: an estimate that errs
 high, never low); `REFUSAL_STATUS` (403, the composition root's
@@ -133,6 +137,16 @@ Enforcement points:
 - Lease housekeeping: asyncio task (tick `housekeeping.tick_s`, 30 s)
   expires dead leases and applies timeout routing. No external cron in the
   server.
+- **One MCP door per server instance.** The door (server object + tool registry +
+  its one ASGI app) is built when the app is built, never shared module-level: the
+  SDK's session-manager `run()` is one-shot per instance (*verified*), so a second
+  server over the same door dies. The parent app mounts the door at `/` (the door
+  answers the whole configured `serving.mcp_path`) and the parent's lifespan must
+  enter the door's `run()` — Starlette does not run a mounted sub-app's lifespan
+  (*verified*).
+- The door's bearer is `authenticate` itself: `mcp/verifier.py` translates only the
+  shape ("usable / not usable" → `401 invalid_token`), it does not re-implement a
+  check (06-mcp-api: one service layer, `SCOPE_DENIED` stays a body, not a 401).
 - **No clones, no git subprocesses, no git-host credentials on the
   server.** The `gitops` module is a ledger: `card_branches` state ingested
   from reports — the agent's own in the MVP, the wrapper's later

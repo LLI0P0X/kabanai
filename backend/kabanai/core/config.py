@@ -153,10 +153,24 @@ class Worker(BaseModel):
     max_concurrent_attempts: int = 1
 
 
+class Serving(BaseModel):
+    """Where the two doors answer (docs/06 `POST /mcp`, docs/09 server-scoped keys).
+
+    `origin` is the audience the bearer is presented to: the MCP stack needs an
+    issuer and a resource URL to be configured at all, so the pair is a named key
+    rather than a URL literal in the composition root.
+    """
+
+    model_config = CLOSED
+    mcp_path: str = "/mcp"
+    origin: str = "http://board.local"
+
+
 class SystemSettings(BaseModel):
     model_config = CLOSED
     housekeeping: Housekeeping = Housekeeping()
     worker: Worker = Worker()
+    serving: Serving = Serving()
 
 
 def project_defaults() -> Mapping[str, Any]:

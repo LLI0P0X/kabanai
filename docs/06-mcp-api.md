@@ -2,7 +2,13 @@
 
 Transport: the board server hosts an MCP HTTP endpoint
 (`POST /mcp`, streamable HTTP). Auth: `Authorization: Bearer <api token>`,
-mapped to an actor with project scopes (`api_tokens.project_scopes`).
+mapped to an actor with project scopes (`api_tokens.project_scopes`) — the door's
+token verifier calls `authenticate`, the same call every REST route makes, so the
+two doors cannot disagree about who a bearer is. The verifier protocol answers only
+"usable / not usable", so a bearer the door cannot map is answered `401 invalid_token`
+in the SDK's own words; a bearer that maps to an actor but not to the project a tool
+acts on opens the door and the tool's own `authenticate` answers `SCOPE_DENIED` in the
+body named below — a named contract, not a bare 401.
 Level and role checks are server-side per tool call — the agent's claim of
 being L2 is never trusted.
 
@@ -18,15 +24,17 @@ through MCP tools (an agent by token). A refusal rides HTTP `403` carrying the
 error body named below: the status is the transport's choice, the body is the
 contract, and both doors render the services' own codes unchanged.
 
-`core/tokens.py` carries the *presentation* of a bearer — who it authenticates
-as, which project scopes it reaches, its level and role — so `whoami` over MCP
-and `GET /whoami` over REST answer from one place, not from two guesses.
+The *presentation* of a bearer is answered in `modules/actors/service.py:present`
+— who it authenticates as, which project scopes it reaches, its level and role per
+project, and its live leases — so `whoami` over MCP and `GET /whoami` over REST answer
+from one place, not from two guesses. `core/tokens.py` keeps only the vocabulary: the
+bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 
 ## Tools
 
 | Tool | Min level | Args → effect |
 |---|---|---|
-| `whoami` | — | → actor id, level, project scopes, current live lease if any |
+| `whoami` | — | → `{id, kind, name, scopes, projects[] {id, role, level, domains}, leases[] {attempt, card_id, lease_expires_at}}` — the one answer `actors.service.present` gives (both doors call it; `level` is null for a human) |
 | `next_task` | 1 | `{project?, domains?}` → claims and returns the top eligible card (atomic claim + lease creation, 05-pickup). Returns `NO_TASK` otherwise |
 | `claim_task` | 1 | `{card_key}` → lease, or `ALREADY_CLAIMED {assignee, expires_at}` |
 | `heartbeat` | — | `{attempt_id?}` → refresh lease (implicit on any authenticated call; explicit call exists for long quiet periods) |

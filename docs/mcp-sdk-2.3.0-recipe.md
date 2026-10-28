@@ -269,9 +269,15 @@ async with app.router.lifespan_context(app):          # REQUIRED: ASGITransport 
   (`lowlevel/server.py:732-758`), so a probe with `Host: board.local` **failed** until DNS-rebinding
   protection was disabled (*verified*). For production FastAPI behind a proxy, set an explicit
   allowlist instead of disabling it.
-- A rejected token is not a clean 401 at the client: it surfaces as
-  `MCPError: Server returned an error response` inside an `ExceptionGroup` (*verified*). In
-  pytest: `with pytest.raises(MCPError):`.
+- A rejected token is a clean 401 **at the door** and a nested error **at the client**:
+  * door level (*verified*): `POST {origin}{path}` with `Authorization: Bearer not-a-token`
+    answers `401`, body says `invalid_token` — the SDK's words, none of ours; auth runs before
+    the JSON-RPC body is parsed (a `{"jsonrpc":"2.0","method":"probe"}` body is enough).
+  * client level (*verified*): the same refusal arrives as
+    `MCPError(-32603, "Server returned an error response")` inside **three** nested
+    `ExceptionGroup`s (each `unhandled errors in a TaskGroup`), so `pytest.raises(MCPError)`
+    does **not** match it — `pytest.raises` unwraps only a one-deep single-exception group.
+    Read it with `except* MCPError`, or assert on the door's answer instead of the client's.
 - Recommended split for this repo: unit tier = in-process `Client` with the actor supplied by a
   `Resolve` dependency override (so auth-independent tool logic stays testable); integration
   tier = the ASGI app + real MCP client + a real token from `modules/actors/service.py:issue_token`.

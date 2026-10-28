@@ -13,15 +13,18 @@ from fastapi import APIRouter, Header
 
 from ...core.db import readonly
 from ...core.tokens import bearer_presentation
-from ..actors.service import authenticate
+from ..actors.service import present
 
 router = APIRouter(tags=["actors"])
 
 
 @router.get("/whoami")
 async def whoami(authorization: str = Header(...)) -> dict[str, Any]:
-    """The actor a presented token presents; scope and expiry are checked by the service."""
+    """The actor a presented token presents; scope and expiry are checked by the service.
+
+    Answered by `actors.service.present` — the same call the MCP `whoami` tool makes, so
+    the two doors cannot drift apart (docs/06: one place, not two guesses).
+    """
 
     async with readonly() as conn:
-        who = await authenticate(conn, presentation=bearer_presentation(authorization))
-        return who.model_dump(mode="json")
+        return await present(conn, presentation=bearer_presentation(authorization))
