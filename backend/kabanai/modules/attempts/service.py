@@ -626,15 +626,3 @@ async def history(conn, *, card_ref: str, limit: int | None = None) -> list[Atte
     card = await find_card(conn, card_ref)
     return await for_card(conn, card_id=card.id, limit=limit)
 
-
-async def recent_debriefs(conn, *, card_ref: str, limit: int | None = None) -> list[AttemptRow]:
-    """The debrief section of the agent payload (docs/04): default width is
-    `limits.debriefs_in_payload`; a larger request is clamped, never padded.
-    """
-
-    card = await find_card(conn, card_ref)
-    settings = await resolve(conn, card.project_id)
-    wanted = limit if limit is not None else settings.limits.debriefs_in_payload
-    if wanted <= 0:
-        return []
-    return await for_card(conn, card_id=card.id, limit=wanted)

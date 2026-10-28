@@ -11,15 +11,17 @@ Level gates (the docs/02 stage table) apply to agents; humans are gated by the
 roles docs/02 and docs/05 name instead, because humans carry no level.
 
 Caps name settings keys: `limits.title_chars` on the title, `limits.description_words`
-on the description, and `limits.card_payload_tokens` on the measured text of
-title + description + acceptance texts + verification notes + pointer notes +
-docs notes (docs/04 amendment records this measurement).
+on the description, and `limits.card_payload_tokens` on the *rendered* payload —
+the text docs/04 "Agent-facing payload" shows, section labels included, inlined
+debriefs included — so the cap counts what an agent receives, not the fields
+behind it (docs/04 amendment records this measurement).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from typing import Any
 
 from ...core.errors import (
     CONFLICT,
@@ -35,7 +37,12 @@ from ...core.tokens import hash_token
 from ...events.bus import publish
 from ..actors.service import actor as actor_row
 from ..actors.service import level_of, role_of
-from ..attempts.repo import latest_attempt, live_lease
+from ..attempts.models import AttemptRow
+from ..attempts.repo import (
+    for_card,
+    latest_attempt,
+    live_lease,
+)
 from ..gitops.repo import branch_rows
 from ..projects.service import find_project, next_card_number, resolve
 from .events import MODULE
@@ -76,8 +83,6 @@ LEGAL_MOVES: Mapping[str, frozenset[str]] = {
     "done": frozenset(),
 }
 
-TEXT_FIELDS = ("title_en", "description_en", "docs_notes")
-LIST_FIELDS = ("acceptance", "verification", "context_pointers", "labels")
 UPDATABLE = frozenset(
     {
         "title_en",
@@ -98,22 +103,95 @@ REVIEWER_ROLES = frozenset({"owner", "maintainer"})
 CARD_LEVEL_ONE_FIELDS = frozenset({"context_pointers", "labels"})
 
 
-def _payload_text(fields: dict, title: str, description: str) -> str:
-    """The text the payload cap measures (docs/04 amendment)."""
+def _items(value: str) -> list:
+    """A JSON-list column read as its items (the columns hold JSON as text)."""
 
-    parts = [title, description]
-    parts += [str(fields[name]) for name in TEXT_FIELDS if fields.get(name)]
-    for name in LIST_FIELDS:
-        value = fields.get(name)
-        if not value:
-            continue
-        items = json.loads(value) if isinstance(value, str) else value
-        for item in items:
-            if isinstance(item, dict):
-                parts.extend(str(part) for part in item.values())
-            else:
-                parts.append(str(item))
-    return " ".join(parts)
+    return json.loads(value)
+
+
+def _pointer(pointer: dict) -> str:
+    """docs/04 `CONTEXT`: `path (note)`; the note is what earns its comma."""
+
+    note = pointer.get("note")
+    return f"{pointer['path']} ({note})" if note else str(pointer["path"])
+
+
+def _criterion(criterion: dict) -> str:
+    """docs/04 `ACCEPTANCE`: `a1: ... (verify=test)`."""
+
+    text = f"{criterion['id']}: {criterion['text']}"
+    verify = criterion.get("verify")
+    return f"{text} (verify={verify})" if verify else text
+
+
+def _command(step: dict) -> str:
+    """docs/04 `VERIFICATION`: `$ cmd && $ cmd`."""
+
+    return f"$ {step['cmd']}"
+
+
+def _debrief_line(debrief: AttemptRow) -> str:
+    """docs/04 "Previous attempts": verdict, summary, transcript pointer.
+
+    The verdict is the debrief's own words — `outcome` and `failure_class` —
+    never a re-derived guess; a row that closed without a verdict (an expired
+    lease whose auto debrief lives in the event feed) renders what it has.
+    """
+
+    verdict = "/".join(part for part in (debrief.outcome, debrief.failure_class) if part)
+    transcript = json.loads(debrief.pointers).get("transcript")
+    tail = f"  (transcript: {transcript})" if transcript else ""
+    return f"  [{verdict}] {debrief.summary or ''}{tail}"
+
+
+def _payload_lines(row: Mapping[str, Any], *, key: str, blockers: list[str]) -> list[str]:
+    """One card rendered as docs/04 "Agent-facing payload" shows it.
+
+    The flat text form is intentional there (cheaper for the model than raw
+    JSON, harder to misparse), so it is also what `limits.card_payload_tokens`
+    measures: the cap counts the section labels, the header and the blockers
+    line, because that is the text an agent receives. `BLOCKERS: none` is
+    rendered even when empty — docs/04 shows it, and an agent must not have to
+    tell "no blockers" from "this renderer forgot the section".
+    """
+
+    lines = [
+        f"CARD {key} [{row['stage']}] domain={row['domain']} "
+        f"priority=P{row['priority']} min_level={row['min_level']}",
+        f"TITLE: {row['title_en']}",
+        f"DESCRIPTION: {row['description_en']}",
+    ]
+    if row["docs_notes"]:
+        lines.append(f"DOCS: {row['docs_notes']}")
+    pointers = _items(row["context_pointers"])
+    if pointers:
+        lines.append("CONTEXT: " + ", ".join(_pointer(pointer) for pointer in pointers))
+    acceptance = _items(row["acceptance"])
+    if acceptance:
+        lines.append("ACCEPTANCE: " + " | ".join(_criterion(item) for item in acceptance))
+    verification = _items(row["verification"])
+    if verification:
+        lines.append("VERIFICATION: " + " && ".join(_command(step) for step in verification))
+    if row["branch"]:
+        lines.append(f"BRANCH: {row['branch']}")
+    lines.append(f"BLOCKERS: {', '.join(blockers) if blockers else 'none'}")
+    return lines
+
+
+def _payload_text(
+    row: Mapping[str, Any],
+    *,
+    key: str,
+    blockers: list[str],
+    debriefs: list[AttemptRow],
+) -> str:
+    """The whole agent payload: the card's own lines plus the inlined history."""
+
+    lines = _payload_lines(row, key=key, blockers=blockers)
+    if debriefs:
+        lines.append("PREVIOUS ATTEMPTS (latest first):")
+        lines += [_debrief_line(debrief) for debrief in debriefs]
+    return "\n".join(lines)
 
 
 async def find_card(conn, ref: str) -> CardRow:
@@ -179,17 +257,23 @@ async def create(
         "docs_notes": docs_notes,
         "canonical_hash": hash_token(title + description),
     }
+    number = await next_card_number(conn, project_id=project.id)
+    key = f"{project.prefix}-{number}"
+    # The number is minted before the cap check, so a refused create sits in the
+    # same transaction as the bump and rolls back with it — the card sequence does
+    # not skip a number the card that would have used it never got (docs/09: one
+    # transaction per mutation). `branch` stays None: refinement sets it (docs/07).
+    prospective = {**fields, "branch": None, "key": key, "title_en": title}
     require_tokens(
         "card.payload",
-        _payload_text(fields, title, description),
+        _payload_text(prospective, key=key, blockers=[], debriefs=[]),
         settings.limits.card_payload_tokens,
     )
-    number = await next_card_number(conn, project_id=project.id)
     row = await insert_card(
         conn,
         project_id=project.id,
         number=number,
-        key=f"{project.prefix}-{number}",
+        key=key,
         created_by=actor_id,
         title_en=title,
         fields=fields,
@@ -255,9 +339,13 @@ async def update(
             ILLEGAL_MOVE,
             f"agents raise min_level only; lowering {card.min_level} is a human move",
         )
-    merged = {"title_en": card.title_en, "description_en": card.description_en, **fields}
+    # What the card would look like if every field in this call landed: the cap
+    # measures the *rendered* payload (the card's own history included, since an
+    # over-cap card cannot be read back), so an edit that pushes a readable card
+    # past `limits.card_payload_tokens` is refused, not left unreadable.
+    merged = {**card.model_dump(mode="json"), **fields}
     if "title_en" in fields:
-        require_chars("card.title_en", str(fields["title_en"]), settings.limits.title_chars)
+        require_chars("card.title", str(fields["title_en"]), settings.limits.title_chars)
     if "description_en" in fields:
         require_words(
             "card.description",
@@ -266,7 +354,12 @@ async def update(
         )
     require_tokens(
         "card.payload",
-        _payload_text(merged, str(merged["title_en"]), str(merged["description_en"])),
+        _payload_text(
+            merged,
+            key=card.key,
+            blockers=await blocker_keys(conn, card_id=card.id),
+            debriefs=await debriefs(conn, card_ref=card.id),
+        ),
         settings.limits.card_payload_tokens,
     )
     if "canonical_hash" not in fields and ("title_en" in fields or "description_en" in fields):
@@ -448,6 +541,66 @@ async def blocking_open(conn, card_id: str) -> list[str]:
 
     targets = [row.to_card for row in await links_of(conn, card_id=card_id, type="blocked_by")]
     return await open_ids(conn, targets)
+
+
+def _debriefed(row: AttemptRow) -> bool:
+    """An attempt row that carries a debrief of its own.
+
+    `post_debrief` writes the verdict into the row it closes and `complete` writes
+    `outcome`, so a row with neither is one the board closed on the agent's behalf:
+    housekeeping's timeout debrief lives in the event feed (`attempt.debriefed`),
+    not in the row. There is nothing in the row to inline; the prose still reached
+    the feed, and `payload` invents nothing (KBN-4 owns that route's rows).
+    """
+
+    return bool(row.summary or row.outcome or row.failure_class)
+
+
+async def debriefs(conn, *, card_ref: str, include_debriefs: int | None = None) -> list[AttemptRow]:
+    """The debrief window docs/06 `get_card` names: newest first, clamped, never padded.
+
+    The caller asks (`include_debriefs`), the project owns the width
+    (`limits.debriefs_in_payload`), and the smaller window wins; `0` suppresses the
+    section. Rows that carry no debrief are skipped before the window is cut, so the
+    section shows the debriefs the card has rather than a run of blanks.
+    """
+
+    card = await find_card(conn, card_ref)
+    settings = await resolve(conn, card.project_id)
+    window = settings.limits.debriefs_in_payload
+    wanted = window if include_debriefs is None else min(include_debriefs, window)
+    if wanted <= 0:
+        return []
+    history = await for_card(conn, card_id=card.id)
+    return [row for row in history if _debriefed(row)][:wanted]
+
+
+async def blocker_keys(conn, *, card_id: str) -> list[str]:
+    """Open blockers by key — the form docs/04 `BLOCKERS:` shows; ids stay internal."""
+
+    return [(await find_card(conn, target)).key for target in await blocking_open(conn, card_id)]
+
+
+async def payload(conn, *, card_ref: str, include_debriefs: int | None = None) -> str:
+    """`get_card` (docs/06): the agent text payload, capped, never truncated.
+
+    A read answers `BUDGET` like a write does, for the same reason: docs/04 rule 4
+    forbids silent truncation, and a read that cut the tail would hand an agent a
+    card it cannot argue with. The card stays readable — the refusal names the
+    measured count and the cap, so the producer knows what to compress (an
+    inlined-debriefs request is the widest thing the card can be asked for).
+    """
+
+    card = await find_card(conn, card_ref)
+    settings = await resolve(conn, card.project_id)
+    text = _payload_text(
+        card.model_dump(mode="json"),
+        key=card.key,
+        blockers=await blocker_keys(conn, card_id=card.id),
+        debriefs=await debriefs(conn, card_ref=card.id, include_debriefs=include_debriefs),
+    )
+    require_tokens("card.payload", text, settings.limits.card_payload_tokens)
+    return text
 
 
 async def raise_level(conn, *, card_ref: str, actor_id: str, failures: int) -> CardRow:

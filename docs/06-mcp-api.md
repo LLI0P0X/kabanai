@@ -38,7 +38,7 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `next_task` | 1 | `{project?, domains?}` → claims and returns the top eligible card (atomic claim + lease creation, 05-pickup). Returns `NO_TASK` otherwise |
 | `claim_task` | 1 | `{card_key}` → lease, or `ALREADY_CLAIMED {assignee, expires_at}` |
 | `heartbeat` | — | `{attempt_id?}` → refresh lease (implicit on any authenticated call; explicit call exists for long quiet periods) |
-| `get_card` | 1 | `{card_key, include_debriefs?: 0..N}` → agent-facing text payload (04-payload). Default N = `limits.debriefs_in_payload`; `0` suppresses the section, a value above N is clamped (payload still capped by `limits.card_payload_tokens`) |
+| `get_card` | 1 | `{card_key, include_debriefs?: 0..N}` → agent-facing text payload (04-payload). Default N = `limits.debriefs_in_payload`; `0` suppresses the section, a value above N is clamped — the board's own width wins, and nothing is padded to the request. A payload over `limits.card_payload_tokens` answers `BUDGET` with the measured count and the cap, **never** a truncated card: the read is refused as a whole, so a card too wide to read is as visible as a card too wide to write |
 | `get_card_raw` | 1 | `{card_key}` → full JSON card incl. links, flags |
 | `list_cards` | 1 | `{project, stage?, domain?, unblocked_only=true, limit}` → compact rows (key, title, priority, stage, min_level). Never returns descriptions |
 | `get_attempts` | 1 | `{card_key, limit?}` → debrief history (for archaeology) |

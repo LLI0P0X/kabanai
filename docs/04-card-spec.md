@@ -21,11 +21,18 @@ earn its tokens.
    history = latest `limits.debriefs_in_payload` debriefs (default 3).
    Over-cap payloads are **rejected with `BUDGET`**, never silently
    truncated — the producer must compress. The count is taken over the
-   serialized payload the tool would have returned, with the project's
-   tokenizer when one is configured and otherwise the documented ceiling
-   (`core.limits.FALLBACK_CHARS_PER_TOKEN`, 4 characters per token): an
-   estimate that errs high, never low. The refusal quotes both the measured
-   count and the cap, so a producer knows what to compress and resends.
+   *rendered* payload the tool would have returned: header, section labels,
+   the blockers line and the inlined debriefs all count, so the cap bounds
+   what an agent receives rather than the fields behind it. The count uses
+   the project's tokenizer when one is configured (`KABANAI_TOKENIZER` names
+   a module whose `encode` returns the tokens — `core.limits.TOKENIZER_MODULE_ENV`)
+   and otherwise `ceil(chars / core.limits.FALLBACK_CHARS_PER_TOKEN)`. That
+   fallback rounds the *division* up, which is all it promises: it is a
+   model-free width guard, **not** an upper bound on any real tokenizer's
+   count — text denser than 4 characters per token (short words, CJK)
+   measures low against the real model. A project that needs the model's own
+   budget configures a tokenizer. What never depends on the estimate is the
+   guarantee: a refused payload is refused whole and quotes both numbers.
 
 ## Field reference
 

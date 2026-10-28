@@ -75,6 +75,15 @@ Every operational constant is a **named setting**, resolved by deep-merge:
 (`core.config.ProjectSettings`) so the full surface is discoverable and the
 UI can render settings from the schema.
 
+One env namespace feeds both roles, so the chain is one layer deep **per role**:
+`KABANAI_LIMITS__CARD_PAYLOAD_TOKENS` names a project-scoped key and must not be
+rejected as an extra input when the system settings are read. The system read
+keeps only the groups `SystemSettings` declares — `housekeeping`, `worker`,
+`serving` — and the project layer is the one that validates the rest, against
+its own closed model. A group neither role declares still fails loudly. The
+split is `core.config.SYSTEM_GROUPS`, derived from the model, not a list of
+names copied into a service.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `limits.card_payload_tokens` | 1200 | hard cap for `get_card` payload |
@@ -102,9 +111,11 @@ lease-housekeeping tick, which must exist in the runner-less MVP;
 the MCP door answers and the audience a bearer is presented to, read once when a
 door is built, because a mount path and an audience are structural, not per-call
 values (06-mcp-api names the route);
-`core.limits.FALLBACK_CHARS_PER_TOKEN` (4) — the chars-per-token ceiling used
-when a project configures no tokenizer (04-card-spec: an estimate that errs
-high, never low); `REFUSAL_STATUS` (403, the composition root's
+`core.limits.FALLBACK_CHARS_PER_TOKEN` (4) — the divisor of the model-free
+count used when a project configures no tokenizer: `ceil(chars / 4)`, a width
+guard. It rounds the **division** up, not the token count, so it is not an
+upper bound on a real tokenizer — text denser than 4 characters per token
+measures low (04-card-spec states both halves); `REFUSAL_STATUS` (403, the composition root's
 `main.py`) — the HTTP status a REST transport carries a service-layer refusal
 in (06-mcp-api: the body is the contract).
 
@@ -116,11 +127,17 @@ value is snapshotted into `agents.config` and is what the pickup filter
 reads).
 
 Enforcement points:
-- **Server-side rejection, never silent truncation.** Over-cap text →
-  `BUDGET` error (06). The model must compress and resend.
-- Token counting: exact tokenizer of the executing model when available,
-  else `chars/4` heuristic — documented helper in `core.limits`; budgets
-  are operational guardrails, not billing.
+- **Server-side rejection, never silent truncation** — on either side of the
+  same width. Over-cap text → `BUDGET` error (06) with the measured count and
+  the cap; and a card whose *rendered* payload is over `limits.card_payload_tokens`
+  is refused by `cards.service.payload` on **read** as well, so a card can never
+  be made unreadable by an edit that a read could not survive. The model must
+  compress and resend.
+- Token counting: exact tokenizer of the executing model when available
+  (`KABANAI_TOKENIZER` → `core.limits.TOKENIZER_MODULE_ENV`), else
+  `ceil(chars / FALLBACK_CHARS_PER_TOKEN)` — documented helpers in `core.limits`,
+  where the fallback is a model-free width guard rather than the model's own
+  count. Budgets are operational guardrails, not billing.
 - The wrapper (once it exists) reads the merged settings for the card's
   project before spawning a session (model overrides, budgets go into the
   initial prompt too, so the agent knows its caps without rediscovering

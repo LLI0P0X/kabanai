@@ -246,10 +246,21 @@ def system_mapping(path: str | None = None) -> Mapping[str, Any]:
     return deep_merge(merged, _env_overlay())
 
 
+#: One `KABANAI_*` namespace feeds two models (docs/09's chain is one layer deep
+#: per role): `KABANAI_LIMITS__CARD_PAYLOAD_TOKENS` names a project-scoped key, so
+#: the system read must not reject it as an extra input — the project layer is the
+#: one that reads it. A group neither model declares still fails there, against
+#: the closed `ProjectSettings` (docs/09: config typos fail loudly).
+SYSTEM_GROUPS = frozenset(SystemSettings.model_fields)
+
+
 def resolve_system_settings(path: str | None = None) -> SystemSettings:
     """System-scoped settings (docs/09 "Server-scoped constants"): file + env over defaults."""
 
-    return SystemSettings.model_validate(deep_merge(system_defaults(), system_mapping(path)))
+    server_layer = {
+        group: value for group, value in system_mapping(path).items() if group in SYSTEM_GROUPS
+    }
+    return SystemSettings.model_validate(deep_merge(system_defaults(), server_layer))
 
 
 def resolve_project_settings(project_json: Mapping[str, Any] | None = None) -> ProjectSettings:

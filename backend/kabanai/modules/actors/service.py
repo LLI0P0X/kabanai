@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from ...core.config import SystemSettings, system_mapping
+from ...core.config import resolve_system_settings
 from ...core.dtime import expired, now_text, plus_minutes
 from ...core.errors import (
     CONFLICT,
@@ -361,7 +361,7 @@ async def domains_of(conn, *, project_id: str, actor_id: str) -> list[str]:
 async def max_concurrent_of(conn, *, actor_id: str) -> int:
     """The pickup filter reads this (docs/09: worker default, per-runner override)."""
 
-    settings = SystemSettings.model_validate(system_mapping())
+    settings = resolve_system_settings()
     agent = await find_agent(conn, actor_id)
     if agent is None:
         return settings.worker.max_concurrent_attempts
