@@ -26,7 +26,13 @@ stale ones.
 - Branch deletion happens right after the merge push (by the wrapper at
   M2, by the merging agent in the MVP); the server only records the
   reported state. `card_branches.status` keeps history.
-- Cards labeled `spike` (research) need no branch; output is a comment/doc.
+- Cards labeled `spike` (research) need no branch; the output is a comment or
+  a document. The `done` gate knows the label (02-rules): a spike with **no**
+  branch row recorded closes like anything else, because a rule demanding a
+  merged branch would make research impossible to finish and would push
+  agents to invent a branch for nothing. Register a branch anyway and the
+  normal rule applies to it — the label exempts the branch, never the
+  reporting.
 
 ## Execution layout — the board holds no repos
 
@@ -51,13 +57,30 @@ runner wrapper once it exists (05-runner):
 `done`-verification and merge-order checks read the ledger. Optional
 git-host webhooks (10-candidates) reconcile reporting gaps later.
 
-**MVP trust model (runner-less, until the wrapper exists):** the agent
-drives git itself — branch, push, even the merge after a `request_merge`
-grant — from its own checkout via the terminal, and feeds the ledger by
-calling `link_branch` / `report_branch_state` itself. Claude Code does
-this natively; no wrapper is required. The board gates by **policy +
-review, not enforcement**. The wrapper model above is what turns those
-policies into enforcement at M2.
+## MVP trust model (runner-less, until the wrapper exists)
+
+The agent drives git itself — branch, push, and the merge — from its own
+checkout via the terminal, and feeds the ledger by calling `link_branch` /
+`report_branch_state` itself. Claude Code does this natively; no wrapper is
+required.
+
+One thing is **not** true at M1, and it is worth saying out loud: there is no
+merge *grant* to wait for. `request_merge` is installed on the MCP door and
+answers `NOT_IMPLEMENTED` until the merge machinery is built (06-declared), so
+the sentence "the agent merges after a grant" describes M2, not now. At M1 an
+agent with git credentials on its own host can merge a branch the board never
+authorized, and the board will hear about it only as a reported `merged`
+state. That is the accepted cost of a runner-less start, and the stop is
+social rather than mechanical: the review rule (02-reviews), the human
+reviewer a risky card requires, and the branch ledger that shows what was
+reported when. What M1 does keep is the `done` gate reading the ledger — the
+card still cannot be closed without a merged branch row (spikes excepted,
+above) — and what M2 adds is the grant, the wrapper-executed push, and the
+git-host receive hook that makes `kaban/*` a boundary rather than a
+convention (10-M2, 10-M4).
+
+The board gates by **policy + review, not enforcement**. The wrapper model
+above is what turns those policies into enforcement.
 
 ## Commit conventions
 

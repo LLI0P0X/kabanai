@@ -26,9 +26,11 @@ claim of a role is never trusted (nor is its claim of a level).
 | 2 | stronger model, broader repo knowledge | all of L1 + enter `refinement` (split, write spec, create branches), perform `in_review`, merge, `record_review` |
 | 3 | architect agent / human maintainer | risky cards (`risk=high`), re-leveling disputes, infra config changes |
 
-MCP enforces levels server-side; an L1 agent calling `record_review` gets a
-permission error, never a silent pass. `project_members.level` overrides the
-agent's global default per project.
+MCP enforces levels server-side; an L1 agent calling `record_review` gets
+`LEVEL_REQUIRED`, never a silent pass. Until the review service exists the same
+call answers `NOT_IMPLEMENTED` to every level — a refusal either way, and the
+sentence above becomes true when M2 builds the service behind it (06-declared).
+`project_members.level` overrides the agent's global default per project.
 
 ## Task pickup algorithm
 
@@ -38,7 +40,11 @@ runner once the wrapper exists). The server selects, in this order:
 1. filter cards: `stage=ready`, `project` ∈ token scopes,
    `min_level ≤ agent_level_in_project`, `domain` ∈ member domains,
    agent has fewer live leases than its effective
-   `max_concurrent_attempts` (default 1 → one card at a time);
+   `max_concurrent_attempts` (default 1 → one card at a time). Capacity is a
+   **filter here, not a refusal**: an agent at capacity is not offered a card,
+   so `next_task` answers `NO_TASK` like any empty queue does. `BUDGET` is the
+   right answer only where the caller *named* a card (`claim_task`) — a pick
+   that named none has nothing to refuse;
 2. exclude cards with unresolved `blocked_by`, cards with `needs_human`,
    and cards whose failure routing parked them pending infra fix;
 3. sort: `priority` asc, then `created_at` asc (FIFO within priority to
@@ -48,7 +54,12 @@ runner once the wrapper exists). The server selects, in this order:
 `claim_task(card_key)` is the manual variant; same atomicity. The claim
 statement uses an immediate transaction + a guard (`WHERE NOT EXISTS live
 lease for card`) so two agents racing always produce exactly one winner —
-the loser gets `ALREADY_CLAIMED` with the current assignee name.
+the loser gets `ALREADY_CLAIMED` with the current assignee **name** (06-tools).
+The word *immediate* is not decoration: SQLite grabs its write lock lazily, so
+a guard evaluated outside the write transaction can pass twice on the same
+card, and no index can catch it afterwards (09-enforcement). The proof of this
+rule is a test with two claimants racing for real, which is 10-M1's fourth
+acceptance line — not a code review note.
 
 ## Leases
 
@@ -60,7 +71,8 @@ the loser gets `ALREADY_CLAIMED` with the current assignee name.
 | Staleness | no renewal cap, but an attempt older than `lease.stale_factor` (default 3) × TTL triggers an event + `needs_human` if still leased |
 
 Expired lease → attempt `status=expired`, auto-debrief (class `timeout`,
-summary "session died / hung", usage filled from runner stats once the
+summary taken from `guidance.timeout_debrief` — the one place that string
+lives, 04-debrief and 09-config; usage filled from runner stats once the
 wrapper exists), card back to `ready`, `assignee_actor_id` cleared. In the
 runner-less MVP this is the only closure backstop (see MVP section below).
 Housekeeping runs on a **server** tick (`housekeeping.tick_s`, default 30 s
@@ -186,4 +198,10 @@ When a card gets `needs_human`: event in feed → UI shows it in a dedicated
 "Needs human" overlay (filter, not column). Humans see the full chain:
 latest debriefs, transcripts, diffs. They can: re-spec and push back to
 `refinement`, lower `min_level` after splitting themselves, or claim it.
-Lowering `min_level` resets the failure budget for that level.
+Lowering `min_level` does **not** wipe the history: the budget counts the
+counted outcomes since the card's last `card.escalated` event, per level
+(02-budget, 03-notes), so a hand-lowered card can escalate again on its very
+next failure — which is the point, since the ladder exists to stop the same
+model retrying the same spec. Nothing clears that window, and no roadmap item
+promises one; a human who wants a different outcome changes the card (a fresh
+`refinement` pass, a split), which is what actually changes the next attempt.

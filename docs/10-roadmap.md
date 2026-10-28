@@ -31,7 +31,11 @@ project + second human exist without any schema change.
 
 MCP endpoint + the pickup/claim/lease machinery, `get_card`,
 `complete_attempt`, `post_debrief`, `link_branch`, `report_branch_state`,
-heartbeat, expiry housekeeping (`housekeeping.tick_s`). Branch *creation*
+`flag_card`, `unlink_card`, heartbeat, expiry housekeeping
+(`housekeeping.tick_s`). `unlink_card` is in this list for a reason: the `env`
+failure class writes a `blocked_by` row without asking anyone (02-routing), so
+the way to *remove* a link has to ship in the same milestone as the code that
+creates one (06-tools). Branch *creation*
 and merging policy stay at M2 — M1 only ingests what the agent reports. No
 wrapper, no translation, no devops: a human starts Claude Code
 (interactive or `claude -p`) in their own checkout with `.mcp.json` +

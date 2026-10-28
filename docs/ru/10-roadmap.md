@@ -15,6 +15,15 @@
 <state> [sha]` — человеческая сторона записи журнала веток, которую на M1
 заменяет собственный вызов агента `report_branch_state`. Без неё ворота
 стадии `done` (смерджена ветка в журнале, 02) были бы недостижимы из CLI.
+Полный набор глаголов M0 — это по одному глаголу на вызов сервисного слоя —
+`project add · human add · agent add · token issue · card
+add/show/move/comment/list/next · attempt
+claim/complete/debrief/heartbeat/release/current/history · branch
+link/report · events show` — чтобы у человека руками уже были те ходы,
+которые агент запросит через MCP на M1 (`card next` — это `next_task`,
+`attempt claim` — `claim_task`, `branch link` — `link_branch`). Глаголи
+веток принимают `--actor`: CLI нечего предъявлять в качестве барера, поэтому
+кто действует — прописывается явно.
 Границы модулей (записи только через
 сервисы, типизированные события) обеспечиваются с этого этапа.
 
@@ -24,9 +33,13 @@
 
 ## M1 — Цикл агента (ядро MVP, без ранера)
 
-MCP-эндпоинт + машинерия захвата/аренды, `get_card`, `complete_attempt`,
-`post_debrief`, `link_branch`, `report_branch_state`, heartbeat,
-housekeeping по истечению (`housekeeping.tick_s`). **Создание** веток и
+MCP-эндпоинт + машинерия подбора/захвата/аренды, `get_card`, `complete_attempt`,
+`post_debrief`, `link_branch`, `report_branch_state`, `flag_card`,
+`unlink_card`, heartbeat, housekeeping по истечению (`housekeeping.tick_s`).
+`unlink_card` в этом списке не случайно: класс отказа `env` сам, ни у кого
+не спрашивая, пишет строку `blocked_by` (02-routing), поэтому способ *убрать*
+ссылку обязан выйти в том же этапе, что и код, который её создаёт (06-tools).
+**Создание** веток и
 политика мерджей остаются на M2 — M1 лишь принимает то, что репортит сам
 агент. Никакой обвязки,
 никакого перевода, никакого devops: человек запускает Claude Code

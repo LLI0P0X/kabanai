@@ -36,7 +36,7 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 |---|---|---|
 | `whoami` | — | → `{id, kind, name, scopes, projects[] {id, role, level, domains}, leases[] {attempt, card_id, lease_expires_at}}` — the one answer `actors.service.present` gives (both doors call it; `level` is null for a human) |
 | `next_task` | 1 | `{project, domains?}` → claims and returns the top eligible card (atomic claim + lease creation, 05-pickup). Returns `NO_TASK` otherwise. **M1 amendment:** `project` is required — a pick that named none would guess which of the token's scopes to read, and levels, domains, TTLs and queue order are all per project. `domains` narrows the actor's own domains, never widens them: a request outside them answers `NO_TASK`, not "unrestricted" |
-| `claim_task` | 1 | `{card_key}` → lease, or `ALREADY_CLAIMED {assignee, expires_at}` |
+| `claim_task` | 1 | `{card_key}` → lease, or `ALREADY_CLAIMED {assignee, expires_at}`. `assignee` is the holder's **name**, not its id: an agent reads a name, and no MCP tool takes an actor id, so an id in that body would be a fact the caller cannot act on. A caller already at its `max_concurrent_attempts` is refused here with `BUDGET` — it named a card (05-pickup) |
 | `heartbeat` | — | `{attempt_id?, project?}` → refresh lease: `lease_expires_at = now + TTL`, `heartbeat_at` recorded. Only the actor that produced the attempt refreshes it (`NOT_LEASE_HOLDER`). A dead lease is `STALE_LEASE`, not a renewal. **M1 amendment:** this explicit call is the *only* refresh — docs/05's "automatic on any MCP call" is the runner wrapper's duty and the wrapper lands past M1, so a worker that goes quiet is closed by lease expiry rather than renewed behind its back; `project` is needed when no `attempt_id` is named, because TTL and the stale window are read from it |
 | `get_card` | 1 | `{card_key, include_debriefs?: 0..N}` → agent-facing text payload (04-payload). Default N = `limits.debriefs_in_payload`; `0` suppresses the section, a value above N is clamped — the board's own width wins, and nothing is padded to the request. A payload over `limits.card_payload_tokens` answers `BUDGET` with the measured count and the cap, **never** a truncated card: the read is refused as a whole, so a card too wide to read is as visible as a card too wide to write |
 | `get_card_raw` | 1 | `{card_key}` → full JSON card incl. links, flags |
@@ -47,17 +47,20 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `complete_attempt` | 1 | `{attempt_id, outcome, verification_results?: [{cmd, ok, output_ref}], pointers?}` → closes attempt with `status=completed`; `outcome=success` + verification commands present requires all-ok results to enter `review_queue` |
 | `post_debrief` | 1 | `{attempt_id, failure_class, summary (within `limits.debrief_summary_tokens`), pointers, suggestion?}` → closes attempt as failure, applies routing (02 table) |
 | `add_comment` | 1 | `{card_key, text}` → event `comment.added` |
-| `flag_card` | 1 to set, human to clear `needs_human` | `{card_key, set?: {needs_human, risk, suggest_split, blocked_by: card_key}, clear?: [...]}` |
+| `flag_card` | 1 to set, human to clear `needs_human` | `{card_key, set?: {needs_human, risk, suggest_split, blocked_by: card_key}, clear?: [needs_human\|risk\|suggest_split]}` — `clear` takes flags only; a `blocked_by` written through `set` is removed by `unlink_card`, because a flag and a link are different rows |
+| `unlink_card` | 1 (a link the bearer itself created); human for any | `{card_key, type: blocked_by, to_card_key, reason}` → deletes that `card_links` row and writes `card.unlinked`. Ships at **M1**: the `env` failure class creates an `infra-fix` card and links it without asking anyone, so the undo has to exist in the same milestone or one bad link strands a card forever. The service refuses a pair from two different projects and a `blocked_by` link that would close a cycle (02-rules) |
 | `create_subtask` | 2 | `{parent_key, title_en, description_en, acceptance?, priority, domain} → new card key` (stage inherited sensibly: from `refinement` parent → `ready`). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `split_card` | 2 | `{card_key, children: [...], keep: "none|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `link_branch` | 1 | `{card_key, branch, base}` → registers in `card_branches` (stacked branch when base is another card branch, 07) |
 | `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → moves card per 02-review rules. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
-| `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`; the merge/push is then executed and reported — by the agent itself in the runner-less MVP, by the wrapper once it exists (07-merge). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
+| `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`. Nothing consumes that contract at M1: the merge itself is the agent's own terminal git under the MVP trust model (07-mvp), and the wrapper that would execute this contract is M2's core piece (10-M2). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2, which is when the grant stops being a promise |
 | `report_branch_state` | 1 | `{card_key, branch, state: pushed\|merged\|abandoned, head_sha?}` → updates the `card_branches` ledger; in the runner-less MVP the agent posts it itself, later it becomes a wrapper duty |
 
 ## Conventions
 
-- **Errors** are structured: `{error: {code, message, legal?}}` with codes
+- **Errors** are structured: `{error: {code, message, details?, legal?}}`,
+  where `details` carries what the caller can act on (`ALREADY_CLAIMED` names
+  the live lease, `BUDGET` names the measured count and the cap). Codes:
   `NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER,
   STALE_LEASE, UNKNOWN_CARD, BUDGET`, plus the ones the transports need to
   name an id rather than guess: `UNKNOWN_ATTEMPT`, `UNKNOWN_ACTOR`,
@@ -65,12 +68,36 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   actor), `SCOPE_DENIED` (valid token, does not reach that project),
   `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
   collides with state already recorded — duplicate name, self-referencing
-  branch base). `STALE_LEASE` means someone else holds the lease now — the
-  agent must stop and re-read the card. `NOT_IMPLEMENTED` — the answer docs/06's
+  branch base, a link that would duplicate or strand). `NO_JOB` is reserved
+  for the job services at the end of this doc: it joins the list when those
+  routes exist, and nothing answers it today. `STALE_LEASE` and `NOT_LEASE_HOLDER` are one situation cut in
+  two, and the cut is *whose lease was it*: `STALE_LEASE` — the lease the call
+  meant to act on is no longer the live one on that card (it died, or an
+  attempt started after it), so the agent must stop and re-read the card
+  before doing anything else; `NOT_LEASE_HOLDER` — the attempt the call names
+  was never this bearer's to act on (see *Closing belongs to the producer*
+  below), which is a caller mistake rather than a race. A call about a dead
+  lease answers `STALE_LEASE`, never a renewal.
+  `NOT_IMPLEMENTED` — the answer docs/06's
   four declared boundaries give until M2 — is the one code that carries no
   `details` and no `legal`: the answer read no board, so it can name nothing.
-- **Idempotency**: `claim_task` and `complete_attempt` are idempotent per
-  `(attempt_id)` — safe to retry after network failure.
+- **Idempotency**: `complete_attempt`, `post_debrief` and `heartbeat` are
+  idempotent per `(attempt_id)` — safe to retry after a network failure, and a
+  second call on an already-closed attempt answers the same thing the first
+  outcome implies rather than writing another row. `claim_task` is not idempotent
+  *per attempt*: it takes a card and returns an attempt id, so a retry has no id
+  of its own to be idempotent about. The two ways a claim gets retried are answered
+  differently, and the cut is *who is retrying*. The actor that already holds the
+  live lease on that card gets **that lease** back — same row, no second insert,
+  no second `attempt.started`: the holder is the only caller that provably means
+  the same call, and refusing it would send an agent off to find an attempt id it
+  was already given. Anyone else gets `ALREADY_CLAIMED` naming the live lease
+  (05-pickup) — a fact the caller can act on: stop. What stays forbidden is a claim
+  that *creates* a second live lease; 10-M1's "exactly one winner" is what forbids
+  it, and the mechanism is the live-lease check re-run *inside the same write
+  transaction* that inserts the attempt, with the write lock already taken. No
+  unique index can back that up, because "at most one live lease" is not an
+  expressible constraint (09-enforcement).
 - **Closing belongs to the producer.** `complete_attempt`, `post_debrief` and
   `heartbeat` act on an attempt the *bearer* produced; naming another actor's
   `attempt_id` answers `NOT_LEASE_HOLDER` — an MCP tool takes no actor argument, so the
@@ -95,19 +122,37 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 - **`blocked_by` is a link, not a flag.** `flag_card` with
   `set: {blocked_by: card_key}` writes a `card_links` row of type
   `blocked_by` (02-lifecycle: blocked is expressed by a link). The flags
-  `needs_human`, `risk`, `suggest_split` are what `clear` accepts.
+  `needs_human`, `risk`, `suggest_split` are what `clear` accepts — and
+  because a link is not a flag, its removal is a different call:
+  `unlink_card` (06-tools). A link write is checked while it is written, not
+  patched later: a self-link, a duplicate of a link already recorded, a pair
+  from two projects and a `blocked_by` cycle all answer `CONFLICT`, since a
+  graph that lets those in has no legal move left on the cards inside it.
 - **Agents use plain terminal git, never MCP git tools** (there are none).
-  MCP grants merge *authorization* (`request_merge`) and ingests *reported
-  state* (`report_branch_state`). Who physically pushes/merges: the agent
-  itself in the runner-less MVP (trust model, 07-mvp), the wrapper once it
-  exists (enforcement, 07-layout).
+  MCP ingests *reported* state (`report_branch_state`) — and merge
+  *authorization* (`request_merge`) only from M2, since that tool is
+  declared-not-built at M1 (above). So who physically pushes or merges: at M1
+  the agent's own terminal, with **no board grant to wait for** because the
+  board grants nothing yet; the stop is the review gate and a human reviewer
+  (02-reviews, 07-mvp). From M2 the wrapper executes the contract this tool
+  hands out, and the git-host receive hook makes the `kaban/*` namespace real
+  (enforcement, 07-layout, 10-M4).
 - There is no `search_code` tool: agents grep their own worktree. A
   server-side mirror + search is an optional later extra (10-candidates).
 
 ## Job-services REST contract (not MCP)
 
-Non-agent workers (translation service today; CI/embeddings later) use a
-small REST surface with `jobs:*`-scoped tokens:
+**Reserved, not served.** The shape is written down once here so the queue
+table (03), the `jobs:*` scope vocabulary (03-notes) and this contract stop
+moving; the routes belong to the milestone that builds the service behind them
+— the translation service is M5 (10-M5), CI and embeddings are candidates. At
+M0/M1 nothing here answers, and that does not contradict the read-only REST
+rule under *Two doors, one service layer*: that rule describes the board
+routes, and these are not board routes — a token may already carry a
+`jobs:*` scope, it just reaches no endpoint yet.
+
+Non-agent workers (the translation service once it exists; CI and embeddings
+later) use a small REST surface with `jobs:*`-scoped tokens:
 
 ```
 POST /jobs/translations/claim        → {job:{id, card_id, lang, src_hash,
@@ -117,6 +162,9 @@ POST /jobs/translations/{id}/fail    → {error}                # retried until 
 ```
 
 Claiming uses the same atomic claim/lease/TTL machinery as `claim_task`
-(05-leases); jobs are idempotent per `(card_id, lang, src_hash)`.
-- The board's REST API (web UI) shares the same service layer as MCP tools;
-  MCP is a thin transport, not a second implementation.
+(05-leases) — the same *machinery*, which is why the queue table is shaped
+like `attempts`; jobs are idempotent per `(card_id, lang, src_hash)`. An empty
+queue answers `NO_JOB`, the sibling of `NO_TASK` in the Conventions list, and
+every refusal on these routes carries a named code in the body with the
+transport's status in front of it (09-enforcement) — the two doors render the
+services' answers unchanged, these included.

@@ -61,8 +61,23 @@ KBN-9 landed as commit `kaban(KBN-9): M0 layer — app assembly, REST
 transports, docs-as-schema tests` on branch
 `kaban/KBN-9-commit-m0-layer`. KBN-9 was walked to `done` through the same verbs
 the same day — its branch really merged, and `uv run pytest -q` was reported ok
-from a run that really passed. KBN-1..KBN-7 and KBN-10 are the M1 work, left
-`backlog` because M1 has not started.
+from a run that really passed.
+
+M1 has since started, driven on the board's own cards. KBN-2, KBN-3, KBN-4,
+KBN-6 and KBN-7 are `done`, and each reported sha is a commit in `main`'s
+history. KBN-5 (the claim race) is the card being worked now; KBN-10 (M1 as a
+whole) is still `backlog`.
+
+KBN-1 is the counterexample, and this note keeps it visible instead of quieting
+it. The board has KBN-1 at `done` with a `card_branches` row saying `merged` at
+`d94f34d`, but `git merge-base --is-ancestor d94f34d main` answers *no*: that
+commit lives only on `kaban/KBN-1-mount-mcp-door`, and `main`'s `main.py` still
+mounts no MCP door. No code lied — the `done` gate reads the ledger, and the
+ledger reads what the session reported (07-mvp). A card closed on a branch that
+never landed is precisely what the MVP trust model costs while there is no
+wrapper and no git-host receive hook; the branch-staleness badge (08-board) is
+the UI half of the same fact. The repair is not a doc edit: land the branch, or
+move the card back and re-report the state.
 
 ## KBN-8 through the seven stages
 

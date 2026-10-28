@@ -91,7 +91,19 @@ per-id verdict (02-reviews).
 Every attempt ends with exactly one debrief object. In the runner-less MVP
 the agent writes it itself — the fallback is lease expiry + auto `timeout`
 debrief (05-mvp). Once the wrapper exists it fills the gaps an agent left
-(05-runner). This is the schema stored in `attempts` columns:
+(05-runner).
+
+The auto debrief is **not** an exception to the sentence above. Lease expiry is the
+closure path the runner-less MVP relies on, and the next session reads its
+result through `get_card`, whose "previous attempts" section is rendered from
+the `attempts` columns — so the housekeeping sweep writes `failure_class` and
+`summary` (from `guidance.timeout_debrief`) onto the row it closes, and the
+`attempt.debriefed` / `attempt.expired` event rows are the *feed* copy of the
+same fact, never its only copy. A debrief that exists only in the event table
+is invisible to the attempt that follows, which is the whole point of the
+product.
+
+The schema below is what those `attempts` columns store:
 
 ```json
 {
@@ -117,8 +129,9 @@ Rules:
   the agent must compress.
 - `failure_class` enum drives routing (02-lifecycle table). `outcome` is
   `success` | `partial` | `failure`: `partial` means part of the spec landed
-  (it should be followed by a split into siblings — `split_card`, M2) and
-  counts against the attempt budget unless a reviewer later accepts it (03).
+  (it should be followed by a split into siblings — `split_card`, M2) and it
+  charges the attempt budget like a failure does (03-notes gives the counting
+  predicate; nothing un-charges it).
 - `verification_results` are **not** part of the debrief object:
   `complete_attempt` writes them onto the attempt row (03); the reviewer
   re-runs the same commands (07-gate).

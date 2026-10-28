@@ -7,18 +7,33 @@ handoff: what to build, in what order, and which rules are non-negotiable.
 
 ## 0. How to work
 
-1. Read, in this order: `README.md`, `docs/01-overview.md`,
-   `docs/02-lifecycle.md`, `docs/03-data-model.md`, `docs/04-card-spec.md`,
-   `docs/05-agents.md`, `docs/06-mcp-api.md`, `docs/07-git-integration.md`,
-   `docs/08-web-ui.md`, `docs/09-architecture.md`, `docs/10-roadmap.md`.
-   `docs/ru/*` are translations — English originals are the authority.
+1. Read `CLAUDE.md` first — the standing working rules for this repo, including
+   the ban on reading or writing `docs/ru/`. Then, in this order: `README.md`,
+   `docs/01-overview.md`, `docs/02-lifecycle.md`, `docs/03-data-model.md`,
+   `docs/04-card-spec.md`, `docs/05-agents.md`, `docs/06-mcp-api.md`,
+   `docs/07-git-integration.md`, `docs/08-web-ui.md`, `docs/09-architecture.md`,
+   `docs/10-roadmap.md`. `docs/ru/*` are the maintainer's translation mirrors:
+   never read them for answers, never edit them. English is the authority; the
+   one RU coupling that is *tested* is the schema mirror in
+   `tests/test_migrations.py` — if your change makes it red, report it, do not
+   translate it yourself.
 2. **Docs win over your preferences.** If you disagree with a design decision,
    do not silently deviate: change the doc, then the code, in one commit, and
-   say so. Never leave code and docs contradicting each other.
-3. Build **M0, then M1, then stop** and report (see §5). M2+ are described in
+   say so. Never leave code and docs contradicting each other. When you amend a
+   doc, name which kind of amendment it is — a hole filled, a contradiction
+   fixed, or the spec moved to fit the code (the last one belongs in the commit
+   body, because it is a design decision, not a correction).
+3. **The tree is not empty.** M0 is merged and most of M1 is too — read
+   `git log --oneline` and the code that already exists before writing your own,
+   and extend it rather than re-shaping it. The working tree is shared with other
+   sessions: check `git status` before you stage, use explicit pathspecs, and
+   never commit files you did not edit.
+4. Build **M0, then M1, then stop** and report (see §5). M2+ are described in
    `10-roadmap.md` but are out of scope for this pass unless told otherwise.
-4. Everything you add must be covered by a test. No "will test later".
-5. Russian strings never appear in code, DB, API, or logs — the board speaks
+5. Everything you add must be covered by a test. No "will test later". A test
+   that asserts the *rule* ("exactly one winner", "never truncates") is worth
+   more than one that asserts the shape of a helper's return.
+6. Russian strings never appear in code, DB, API, or logs — the board speaks
    English internally; RU labels exist only in the web UI translation layer.
 
 ## 1. Hard constraints (violating these = rework)
@@ -41,7 +56,15 @@ handoff: what to build, in what order, and which rules are non-negotiable.
   doubles as the SSE outbox). Events are the audit trail: reviews, comments and
   flags are event rows, not separate tables.
 - **MCP and REST are thin transports** over the same service layer. No business
-  rules inside tool handlers.
+  rules inside tool handlers. The MCP door's bearer is `actors.authenticate`
+  itself; the SDK's verifier only translates "usable / not usable" into
+  `401 invalid_token` (docs/06: two doors, one service layer).
+- **SQLite concurrency is part of the design.** A read-then-write path (a claim)
+  opens its write transaction **immediately** (`BEGIN IMMEDIATE`) and re-checks
+  its guard inside that transaction; `PRAGMA foreign_keys` is applied to every
+  connection `core.db` opens, not just the migration's. "At most one live lease
+  per card" is not expressible as a unique index — a dead lease keeps
+  `status='leased'` until housekeeping flips it (docs/09-enforcement).
 - **No MCP tool performs git.** Not even read-only ones in MVP.
 - **Tokens:** sha256-hashed at rest, project-scoped, expiry, one per agent.
   Agent identity → `actors` row; every mutation carries `actor_id`.
@@ -54,8 +77,12 @@ handoff: what to build, in what order, and which rules are non-negotiable.
 ## 2. Stack and tooling (fixed)
 
 - Python 3.13, FastAPI, SQLAlchemy 2.0 **async** + `aiosqlite`, Alembic,
-  Pydantic v2 + `pydantic-settings`, official `mcp` SDK (FastMCP, streamable
-  HTTP) mounted in the same app, `sse-starlette` for SSE. `uv` for env/deps,
+  Pydantic v2 + `pydantic-settings`, official `mcp` SDK **2.x** (the class is
+  `MCPServer` — 2.x renamed `FastMCP`; streamable HTTP, one door per app
+  instance, the parent app mounts it and the parent's lifespan enters its
+  `run()`), `sse-starlette` for SSE. `docs/mcp-sdk-2.3.0-recipe.md` is the
+  verified wiring record for that version — a record, not a spec: re-check it
+  against the installed package before trusting a signature. `uv` for env/deps,
   `ruff` + `pyright`, `pytest` (+ `pytest-asyncio`, `httpx` for ASGI tests).
 - Frontend: TypeScript + React (Vite), TanStack Query, `EventSource`. Built to
   static and mounted by the backend at `/`. Not in M0/M1.
@@ -83,22 +110,46 @@ rows — one source of truth, so nothing can drift out of sync with it.
 `docs/03-data-model.md`.
 
 **Lease = live attempt.** Claim is atomic (`claim_task` / `next_task`); the
-loser gets `ALREADY_CLAIMED`. Heartbeat = any authenticated MCP call. TTL from
+loser gets `ALREADY_CLAIMED {assignee, expires_at}`, and `assignee` is the
+holder's **name** — an agent reads a name, and no MCP tool takes an actor id.
+Capacity is a **filter** on `next_task`: an actor at its
+`max_concurrent_attempts` is not offered a card, so that call answers `NO_TASK`
+like any empty queue; `BUDGET` is right only for `claim_task`, where the caller
+named a card. Refresh is **explicit at M1**: `heartbeat` moves
+`lease_expires_at` and records `heartbeat_at`, and only the actor that produced
+the attempt may move it (`NOT_LEASE_HOLDER`); a call about a dead lease answers
+`STALE_LEASE`, never a renewal. "Heartbeat = any authenticated MCP call" is the
+runner wrapper's duty, and the wrapper lands at M2 — until then a worker that
+goes quiet is closed by lease expiry, not renewed behind its back. TTL from
 settings (`lease.agent_ttl_min` 45, `lease.human_ttl_days` 7, no renewal cap);
 an attempt older than `lease.stale_factor` (3) × TTL gets an event and
 `needs_human` if still leased. A **server-side** housekeeping task (tick
 `housekeeping.tick_s` = 30 s — server-scoped, not `worker.*`, because it
 must work in the runner-less MVP; asyncio, no cron) releases expired
 leases, returns the card to `ready`
-and writes an auto debrief with `failure_class=timeout`, `{auto: true}`.
+and writes an auto debrief with `failure_class=timeout` and the `summary` read
+from `guidance.timeout_debrief` — written **onto the attempt row** it closes
+(`failure_class`, `summary`), with `attempt.expired` / `attempt.debriefed` event
+rows as the feed copy of that same fact. A debrief that exists only as an event
+row is a defect: the next query that asks for debriefs will not find it.
 
-**Attempt budgets.** `escalation.attempt_budget_per_level` (2) failures per
-(card, level) → raise `min_level`; above the max agent level → `needs_human`.
-Counted as attempts with `outcome != 'success'` (a `partial` counts unless a
-reviewer accepts it) **plus** `review.done` events with `verdict:'fail'` —
-failed reviews create no attempt row but carry `attempt_id` and must be
-counted by the same query. Reset when `min_level` changes: humans lowering
-`min_level` reset the budget, agents may only raise it.
+**Attempt budgets.** `escalation.attempt_budget_per_level` (2) counted outcomes
+per (card, level) → raise `min_level`; above `levels.max_agent_level` (3) →
+`needs_human`. The counted set has **two legs**, read since the card's last
+`card.escalated` event: an attempt whose `status` is `failed | expired |
+abandoned`, **or** whose `outcome` is `failure | partial` — the code names both
+lists (`attempts.models.COUNTED_STATUSES`, `COUNTED_OUTCOMES`), and docs/03
+states the predicate. **Plus** `review.done` events with `verdict:'fail'`: a
+failed review creates no attempt row but carries `attempt_id` and is counted by
+the same query. Never write this as `outcome != 'success'` — the column is NULL
+while a lease is live and when an attempt was closed without a verdict, and SQL
+compares NULL to anything as unknown, so exactly the rows you meant to count
+escape. Nothing un-counts a `partial`. Attribution is the actor's **current**
+level (`project_members.level`, else `agents.level`): attempts are not stamped
+with the level they ran at — an accepted M1 imprecision whose honest fix is a
+`level` column on `attempts` plus a migration, not a quiet workaround. And
+lowering `min_level` does **not** reset the count: only an escalation opens a
+new window. Agents may only raise `min_level`.
 
 **Failure routing by `failure_class`** (`spec_unclear | too_hard | test_fail |
 env | access | timeout | other`) — exact table in `docs/02-lifecycle.md`.
@@ -128,11 +179,20 @@ failed review creates **no** attempt row but **does** count against the
 attempt budget — the `review.done` event carries `attempt_id` and the budget
 query counts it alongside failed attempts.
 
-**Branch ledger.** `card_branches(card_id, branch, base, state, head_sha, …)`,
-state `open → pushed → merged | abandoned`, always from reports. `cards.branch`
-is the convenience mirror. Merging is *authorized* by the board
-(`request_merge`: review passed, actor eligible, stacked-graph dependency order
-checked) and *executed elsewhere* — in this pass, by the agent itself.
+**Branch ledger.** `card_branches(card_id, branch, base, status, head_sha,
+reported_at)` — the column is `status`, not `state` — with
+`open → pushed → merged | abandoned`, always from reports (`link_branch`,
+`report_branch_state`). `cards.branch` is the convenience mirror. The `done` gate
+refuses a card with no merged branch row, **except** a card labeled `spike`, for
+which the gate reads "no branch row recorded" (docs/02-rules, 07-branch-policy).
+Merging is *authorized* by the board and *executed elsewhere*. At M1 there is no
+authorization to wait for: `request_merge` is installed and answers
+`NOT_IMPLEMENTED` until M2 (docs/07's MVP trust model), so a `merged` row is the
+session's own report and the stop is the review gate plus a human reviewer.
+Report `merged` only when that sha really is an ancestor of the default branch
+(`git merge-base --is-ancestor <sha> main`) — a card closed on a branch nobody
+merged is the most expensive lie this board can carry, precisely because the gate
+trusts the report.
 
 **Repo layout facts** (`worktrees/`, `runs/`, per-attempt worktree, commit
 convention `kaban(KBN-42): …` + `Kaban-Attempt:` trailer) live in the docs for
@@ -140,6 +200,27 @@ M2. Only the commit-convention text belongs in MVP docs/seed material; the
 server never runs git.
 
 ## 4. Scope of this pass
+
+### Where this pass stands — read before the scope prose
+
+M0 is merged, and so is the walk it was meant to prove:
+`docs/m0-cli-drive-through.md` records it, including the one place where the
+board and the git history disagree. M1 is in progress, worked on the board's own
+cards — KBN-2 (the bearer), KBN-3 (the loop tools), KBN-4 (lease expiry and the
+sweep), KBN-6 (payload caps) and KBN-7 (the declared boundaries) are `done` with
+their commits in `main`. What is left of M1 is the door's mount (KBN-1) and the
+claim race (KBN-5), then KBN-10's end-to-end acceptance.
+
+KBN-1 is worth reading about before you write anything: the board has it `done`
+with its branch reported `merged` at a sha that is **not** an ancestor of
+`main`, and `main` mounts no MCP door. Nothing in the code lied — the `done` gate
+reads the ledger and the ledger believed a report (docs/07-mvp). That is the MVP
+trust model's cost stated in advance, and the repair is a git act plus an honest
+report, not a doc edit.
+
+The scope text below is the original brief and still says "build M0, then M1";
+where it describes something already merged, treat it as the spec that code has
+to keep matching.
 
 ### M0 — skeleton (schema + CLI)
 - FastAPI app + `kabanai` console entry point; Alembic with the **full**
@@ -151,10 +232,14 @@ server never runs git.
   `docs/09-architecture.md` + `worker.*`, with the deep-merge chain and the
   token-counting helper in `core.limits` (exact tokenizer when available,
   documented `chars/4` fallback).
-- CLI: `project add`, `human add`, `agent add`, `token issue`, `card add`,
-  `card move`, `card list`, `branch report <key> <branch> <state> [sha]`
-  (human-side writer of the branch ledger — without it the `done` gate is
-  unsatisfiable before MCP exists), `backup`.
+- CLI: one verb per service-layer call, the full set listed in `docs/10-roadmap.md`
+  (`project add · human add · agent add · token issue · card add/show/move/
+  comment/list/next · attempt claim/complete/debrief/heartbeat/release/current/
+  history · branch link/report · events show`, plus `backup`) —
+  `branch report <key> <branch> <status> [sha]` is the human-side writer of the
+  branch ledger, without which the `done` gate is unsatisfiable before MCP
+  exists. Branch verbs take `--actor`: the CLI has no bearer to present, so who
+  acts is spelled out, and that is also why no MCP tool takes an actor argument.
 - Events + module boundaries enforced from the first commit.
 - **Done when:** a human moves one card through all 7 stages using only the
   CLI, events recorded, and a second project + second human appear with zero
@@ -164,17 +249,34 @@ server never runs git.
 - MCP endpoint (streamable HTTP) with the tools of `docs/06-mcp-api.md` needed
   for the loop: `whoami`, `next_task`, `claim_task`, `heartbeat`, `get_card`,
   `get_card_raw`, `list_cards`, `get_attempts`, `update_card`, `move_stage`,
-  `complete_attempt`, `post_debrief`, `add_comment`, `flag_card`,
-  `link_branch`, `report_branch_state`. Level checks, the error codes exactly
-  as listed in `docs/06-mcp-api.md` (`NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE,
-  LEVEL_REQUIRED, NOT_LEASE_HOLDER, STALE_LEASE, UNKNOWN_CARD, BUDGET`),
-  idempotency on `claim_task`/`complete_attempt`. `get_card` honors
+  `complete_attempt`, `post_debrief`, `add_comment`, `flag_card`, `unlink_card`,
+  `link_branch`, `report_branch_state`. Level checks are server-side, and the
+  error codes are exactly the ones `docs/06-mcp-api.md` names: `NO_TASK,
+  ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER, STALE_LEASE,
+  UNKNOWN_CARD, BUDGET`, plus the codes that name an id instead of guessing
+  (`UNKNOWN_ATTEMPT, UNKNOWN_ACTOR, UNKNOWN_PROJECT, UNKNOWN_TOKEN, SCOPE_DENIED,
+  ROLE_REQUIRED, CONFLICT`) and `NOT_IMPLEMENTED` for the declared boundaries.
+  `NO_JOB` is reserved for the job routes; nothing answers it at M1.
+  Idempotency: `complete_attempt`, `post_debrief` and `heartbeat` are idempotent
+  per `attempt_id`. `claim_task` is not idempotent *per attempt* — it names a card
+  and returns an attempt id — and the two ways a claim is retried split by *who
+  repeats it*: the actor holding the live lease gets **that lease** back (same row,
+  no second insert, no second `attempt.started`), anyone else gets
+  `ALREADY_CLAIMED` naming the live lease. What is forbidden is a claim that
+  *creates* a second live lease. The mechanism is the live-lease
+  guard re-checked inside the `BEGIN IMMEDIATE` write transaction; no unique
+  index can stand in for it. `get_card` honors
   `include_debriefs`: default `limits.debriefs_in_payload`, `0` suppresses the
   section, values above the cap clamp to it — never a silent truncation of the
   payload itself.
   Tools that belong to later milestones (`split_card`, `create_subtask`,
-  `record_review`, `request_merge`) return `NOT_IMPLEMENTED` with the milestone
-  named — registered or absent, but pick one and be consistent; document it.
+  `record_review`, `request_merge`) are **registered** on the door and answer
+  `NOT_IMPLEMENTED` naming the milestone: a client has to discover the boundary
+  rather than guess that a missing tool is a bug. A boundary resolves no names,
+  reads no board, checks no argument and writes nothing — and the level gate its
+  table row declares is *not* enforced at the boundary, so an L1 `record_review`
+  gets `NOT_IMPLEMENTED`, not `LEVEL_REQUIRED` (a refusal either way, never a
+  silent pass).
 - Token auth (project-scoped, sha256), lease mechanics, housekeeping ticker,
   auto-timeout debrief.
 - Job-queue REST contract (`docs/06-mcp-api.md`, "Job-services REST contract")
@@ -202,13 +304,21 @@ you made.
 uv run ruff check .
 uv run pyright
 uv run pytest -q
-uv run alembic upgrade head           # from empty file
-uv run alembic downgrade base && uv run alembic upgrade head
+KABANAI_DB=/tmp/kaban-verify/a.sqlite uv run alembic upgrade head
+KABANAI_DB=/tmp/kaban-verify/a.sqlite uv run alembic downgrade base
+KABANAI_DB=/tmp/kaban-verify/a.sqlite uv run alembic upgrade head
 ```
 
+`KABANAI_DB` is the database path (`core/db.py`, default `data/kabanai.sqlite`).
+Run the migration checks against a throwaway file: `data/kabanai.sqlite` is a
+**live board**, and `downgrade base` on it erases the project's own task history
+mid-milestone. Tests pick their own path the same way; a look at the live board
+opens it read-only (`mode=ro`).
+
 Plus these manual checks:
-- `grep -rn "subprocess\|git \|GitPython\|dulwich" backend/kabanai` → nothing
-  that touches git.
+- `grep -rnE "subprocess|GitPython|dulwich|pygit2" backend/kabanai` → nothing
+  that touches git. Use `-E`: in basic regex a bare `|` is literal, and the empty
+  result it hands back will lie to you.
 - Second DB insert path attempt (write another module's table from a foreign
   module) is not possible without going through a service.
 - Fresh clone → `uv sync` → `alembic upgrade head` → CLI demo works.
@@ -216,7 +326,9 @@ Plus these manual checks:
 ## 6. Known open questions (do not decide alone)
 
 1. Subtask sizing guidance in prompts ("one-session-sized" per model) — needs
-   calibration runs; leave the guidance text in a settings key, not a literal.
+   calibration runs. The key already exists (`guidance.subtask_sizing`, empty by
+   default, `docs/09`), so the answer lands as a value, never as a string in a
+   service.
 2. Whether `verification` commands run in a container by default — decided
    before devops execution opens (M5). Not your problem now, but never couple
    the verification *record* to a specific executor.
@@ -226,8 +338,22 @@ Plus these manual checks:
 ## 7. House rules
 
 - One card of work = one branch named per `git.branch_prefix` + card key, even
-  for your own development. Commit convention `kaban(KBN-<key>): …`.
-- Keep `docs/` updated in the same commit as the code that changes behavior.
-- If you translate anything for the UI, update `docs/ru/` counterparts of any
-  doc you edit (Russian docs mirror English one-to-one, same numbering).
+  for your own development. Commit convention `kaban(KBN-<key>): …`, with the
+  `Kaban-Attempt: <id>` trailer and the `Co-Authored-By:` trailer the existing
+  commits carry. Report branch state honestly: `merged` only for a sha that is an
+  ancestor of the default branch.
+- Keep `docs/` updated in the same commit as the code that changes behavior, and
+  say in the commit body which kind of doc amendment it was (gap filled /
+  contradiction fixed / spec moved to fit the code — the last one is a design
+  decision and must be named).
+- **`docs/ru/` is not yours.** Do not read it, do not edit it, do not "keep the
+  translation in sync" — the mirrors are the maintainer's job, done from the
+  English text. Editing an English doc makes its RU copy stale, and that is the
+  expected, reported outcome. The single RU assertion that is machine-checked is
+  the schema mirror in `tests/test_migrations.py`; if changing the `docs/03` DDL
+  turns it red, name it in your debrief and leave it red rather than translating
+  the mirror yourself.
+- Stage with explicit pathspecs, never `git add -A`. This checkout is shared with
+  other sessions: read `git status` before you stage and commit only the files
+  you edited, so someone else's half-finished work never rides into your commit.
 - No `TODO` without a card key or an issue reference.

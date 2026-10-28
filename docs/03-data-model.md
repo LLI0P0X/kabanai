@@ -239,9 +239,11 @@ CREATE INDEX idx_links_to       ON card_links (to_card, type);
   debrief), `expired` (housekeeping: lease died), `abandoned` (a human
   released a live lease by hand — audited, and still counts as a failure).
   `outcome` is the debrief verdict: `success`, `failure`, or `partial` —
-  part of the spec landed (normally followed by `split_card`, M2); partial
-  counts against the attempt budget unless a reviewer later accepts it.
-  `stage_from` is written at claim and read only by `get_attempts`.
+  part of the spec landed (normally followed by `split_card`, M2). `partial`
+  counts against the attempt budget like a failure does: nothing un-counts it,
+  and no review verdict reverses a charge (a reviewer accepting a partial and
+  splitting the rest is how that work gets finished, not how the count is
+  erased). `stage_from` is written at claim and read only by `get_attempts`.
 - **Every event row is project-scoped.** `events.project_id` is not null for
   every registered type, including the `actor.*` and `skill.*` families: an
   actor may be shared across projects, but the *act* it took happened inside
@@ -252,8 +254,35 @@ CREATE INDEX idx_links_to       ON card_links (to_card, type);
   of 06-jobs. Issuing a token for a project implies that project's scope; a
   listed scope that names nothing (`project:` alone) fails when the token is
   minted, never becomes a scope nothing can satisfy.
-- Attempt-budget counts (`failed attempts per level`) are derived by query,
-  not stored — the query counts `attempts` rows whose `outcome != 'success'`
-  **plus** `review.done` events with `verdict:'fail'`, which carry
-  `attempt_id` and are attributed to the level of the actor who produced
-  that attempt (02-reviews).
+- Attempt-budget counts (`failed attempts per level`) are derived by query, not
+  stored. An `attempts` row counts when **either** leg holds: its `status` is
+  one of `failed | expired | abandoned` (`attempts.models.COUNTED_STATUSES`),
+  **or** its `outcome` is one of `failure | partial` (`COUNTED_OUTCOMES`). The
+  status leg exists for the rows that never got an outcome: a lease the
+  housekeeping sweep closed carries `status='expired'` and `outcome` NULL, and
+  `outcome != 'success'` is not true of NULL — that predicate silently
+  un-counts the single most common runner-less failure, so it is the wrong
+  query and the sets above are the right one. A failed review charges the
+  budget without adding a row: `review.done` events carry `attempt_id`, the
+  same query counts those events too, and each is attributed to the level of
+  the actor who produced that attempt (02-reviews).
+- **Level attribution is by the actor's current level**, read from
+  `project_members.level` falling back to `agents.level`: an attempt stores no
+  level snapshot, so an agent that was re-leveled carries its old failures
+  along. Accepted at M1: re-leveling is rare, and an old failure carried to a
+  new level only makes the escalation fire sooner there — which is the direction
+  the ladder is meant to point. If history must stop moving, the honest fix is a `level` column on
+  `attempts` — a schema change, which means this DDL plus a new revision, not
+  a cleverer query.
+- **The pragmas belong to the connection.** `PRAGMA foreign_keys = ON` above
+  runs on the connection that built the schema and shapes nothing else: SQLite
+  opens every *new* connection with foreign keys off. So the pragma is applied
+  where connections are opened (`core.db`, both the write transaction and the
+  read connection), or the FK clauses in this DDL are decoration the database
+  never enforces. `journal_mode = WAL` is the exception — it is stored in the
+  file, so it needs no per-connection repeat.
+- **A link is a row, so it can be deleted.** `card_links` carries no status
+  column: a `blocked_by` relationship exists or it does not, and removing one
+  is a delete through the cards service (`unlink_card`, 06-tools) that writes a
+  `card.unlinked` event. Same-project and no-cycle rules are in 02-rules;
+  without the delete path the `env` failure class can strand a card for good.

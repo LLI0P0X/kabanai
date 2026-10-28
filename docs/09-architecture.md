@@ -98,6 +98,8 @@ against the closed model.
 | `lease.human_ttl_days` | 7 | human lease TTL |
 | `lease.stale_factor` | 3 | attempt older than N×TTL → flag |
 | `escalation.attempt_budget_per_level` | 2 | failures before re-level |
+| `escalation.infra_fix_min_level` | 2 | `min_level` of the `infra-fix` card the `env` class reuses or creates (02-routing) |
+| `levels.max_agent_level` | 3 | highest level an agent can hold; a card needing more leaves every agent queue (02-escalation) |
 | `git.branch_prefix` | `kaban` | branch namespace |
 | `git.default_branch` | `main` | merge target / base |
 | `models.refinement / in_progress / in_review` | null | per-stage model override for spawned sessions |
@@ -107,6 +109,10 @@ against the closed model.
 | `execution.targets` | `[]` | host labels where devops work belongs — routing hint + documentation only, no dispatch (07-devops) |
 | `risk_default` | `low` | card risk unless labeled |
 | `domain.default` | `code` | card domain unless set |
+| `stage.backlog / refinement / ready / in_progress / review_queue / in_review / done` | 1 / 2 / 1 / 1 / 1 / 2 / 2 | default minimum level to **enter** each stage — the last column of the 02-stages table, so the state machine reads its thresholds here instead of carrying them; a move under them answers `LEVEL_REQUIRED` |
+| `guidance.infra_fix_title` | `Infra fix: environment is blocking work` | title the server gives the `infra-fix` card the `env` class creates (02-routing) |
+| `guidance.timeout_debrief` | `Lease expired with no heartbeat; no debrief was filed.` | the `summary` of the auto `timeout` debrief — written onto the attempt row, not only into the event (04-debrief) |
+| `guidance.subtask_sizing` | empty | sizing text for refinement prompts; empty until 10-open-question-1 is calibrated. It is a setting precisely so that no service holds a literal prompt string |
 
 Server-scoped constants, same mechanism: `housekeeping.tick_s` (30) — the
 lease-housekeeping tick, which must exist in the runner-less MVP, and whose
@@ -120,9 +126,11 @@ values (06-mcp-api names the route);
 count used when a project configures no tokenizer: `ceil(chars / 4)`, a width
 guard. It rounds the **division** up, not the token count, so it is not an
 upper bound on a real tokenizer — text denser than 4 characters per token
-measures low (04-card-spec states both halves); `REFUSAL_STATUS` (403, the composition root's
-`main.py`) — the HTTP status a REST transport carries a service-layer refusal
-in (06-mcp-api: the body is the contract).
+measures low (04-card-spec states both halves); `REFUSAL_STATUS` (403) — a plain
+module constant, and which module matters here: the composition root
+(`main.py`), not `core.limits`, because which HTTP status carries a refusal is a
+fact about how a transport is assembled, not about what a service will allow. The
+refusal body is the contract; the status is only its envelope (06-mcp-api).
 
 Worker-side constants (they only matter once the wrapper exists, M2):
 `worker.idle_backoff_s` (300), `worker.heartbeat_min` (10),
@@ -135,9 +143,13 @@ Enforcement points:
 - **Server-side rejection, never silent truncation** — on either side of the
   same width. Over-cap text → `BUDGET` error (06) with the measured count and
   the cap; and a card whose *rendered* payload is over `limits.card_payload_tokens`
-  is refused by `cards.service.payload` on **read** as well, so a card can never
-  be made unreadable by an edit that a read could not survive. The model must
-  compress and resend.
+  is refused by `cards.service.payload` on **read** as well. Two different jobs,
+  and they are worth keeping apart: the **write**-side cap is what guarantees no
+  edit ever lands a payload this door could not render, so no card becomes
+  unrenderable by being edited; the **read**-side gate exists for payloads that
+  predate a lowered cap or came from another writer, and it surfaces them as a
+  named refusal rather than quietly handing the agent a shortened card. Either
+  way the model must compress and resend.
 - Token counting: exact tokenizer of the executing model when available
   (`KABANAI_TOKENIZER` → `core.limits.TOKENIZER_MODULE_ENV`), else
   `ceil(chars / FALLBACK_CHARS_PER_TOKEN)` — documented helpers in `core.limits`,
@@ -169,6 +181,23 @@ Enforcement points:
 - The door's bearer is `authenticate` itself: `mcp/verifier.py` translates only the
   shape ("usable / not usable" → `401 invalid_token`), it does not re-implement a
   check (06-mcp-api: one service layer, `SCOPE_DENIED` stays a body, not a 401).
+- **SQLite pragmas are per connection.** `PRAGMA foreign_keys` is off by
+  default for every new connection, so the pragma written at the top of the
+  03 DDL shapes only the migration's own connection: it has to be issued where
+  the server opens connections (`core.db`, write and read alike), or every FK
+  in the schema is decoration. `journal_mode = WAL` is durable in the file and
+  needs no repeat.
+- **One live lease per card is a transaction rule, not a unique index.** The
+  claim is a read ("does a live lease exist?") followed by a write, and SQLite
+  takes its write lock lazily, so two deferred transactions can both read "no
+  lease" before either writes. The claim therefore opens its write transaction
+  **immediately** (`BEGIN IMMEDIATE`) and re-checks the live-lease guard inside
+  that same transaction, with the lock already held. A unique index cannot
+  stand in for it: "at most one *live* lease" is not expressible, because an
+  expired-but-not-yet-swept row still carries `status='leased'` until
+  housekeeping flips it — so the guard is load-bearing, the sweep is what makes
+  a dead lease stop counting, and the acceptance proof is a test with two real
+  racing claimants (10-M1), not an index that looks reassuring.
 - **No clones, no git subprocesses, no git-host credentials on the
   server.** The `gitops` module is a ledger: `card_branches` state ingested
   from reports — the agent's own in the MVP, the wrapper's later

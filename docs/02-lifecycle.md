@@ -43,7 +43,15 @@ Rules:
   flags, never stages — the card stays where it was.
 - Blocked is expressed by a `blocked_by` link to another card, not a flag.
   `next_task` and `list_cards(ready)` must exclude any card with an
-  unresolved `blocked_by` link (link target not `done`).
+  unresolved `blocked_by` link (link target not `done`). A link is a row, so
+  it has an un-doing: `unlink_card {card_key, blocked_by, reason}` deletes it
+  (06-tools) and touches no other table. That path is **M1** machinery, not a
+  later extra — the `env` failure class writes such a link automatically
+  (below), and a link nobody can remove parks a card forever. An agent may
+  remove a `blocked_by` link it created; removing one created by anyone else
+  is a human act. Two rules keep the graph from rotting: both cards belong to
+  one project (cross-project blocking is a 10-candidates item), and a
+  `blocked_by` link may not close a cycle over `blocked_by` links.
 - Leaving `in_progress` belongs to the live lease. When there is no live
   lease — expired or released — the server falls back to the actor that
   recorded the last attempt: an expired lease would otherwise leave the card
@@ -53,8 +61,19 @@ Rules:
 - A reviewer may not be the same actor that produced the attempt.
 - Entering `review_queue` requires `complete_attempt` with
   `outcome=success` and recorded verification results where commands exist.
-- `done` requires the linked branch to be merged (verified against the
-  ledger of reported branch state (agent- or wrapper-reported, 07-git).
+- `done` requires the linked branch to be merged (verified against the ledger
+  of reported branch state — agent- or wrapper-reported, 07-git). The one
+  exception is a card labeled `spike` (04: research, needs no branch, output
+  is a comment or a document): for it the gate reads "no branch row
+  recorded", because a rule demanding a merged branch would make a spike
+  impossible to close. A `spike` card that *did* register a branch is held to
+  the normal rule — the label exempts the branch, not the reporting.
+  At M1 the `merged` row is the agent's own report, and the board believes
+  it: what M1 does **not** have is merge *authorization* — `request_merge` is
+  declared-not-built until M2 (06-declared), so no gate hands out a merge
+  contract. Physically merging is the agent's terminal git (07-mvp), and what
+  stops a bad merge at M1 is the review rule above plus a human reviewer, not
+  the board. M2 turns that trust into a grant and a wrapper-executed push.
 
 ## Attempt failure and debrief routing
 
@@ -74,8 +93,13 @@ determines where the card lands and what escalates:
 ## Attempt budget and escalation
 
 - Per (card, level): `escalation.attempt_budget_per_level` failed attempts
-  (default **2**) before escalation. Counted from `attempts` rows, reset
-  when `min_level` changes.
+  (default **2**) before escalation. What counts is spelled out by the
+  predicate in 03-notes (an attempt row whose `status` or `outcome` says it
+  did not succeed, plus a failed review of that attempt — no second row). The
+  counting window opens at the card's last `card.escalated` event: an
+  escalation re-levels the card, so the new level is charged only for what
+  happens after it. Nothing else resets the window — a human hand-lowering
+  `min_level` least of all (05-escalation) — and no milestone promises a reset.
 - Only attempts an **agent** produced count towards escalation. A human's
   failed attempt is recorded like any other — but there is no level ladder to
   escalate a human along, and taking the card again is their own decision, so
@@ -84,9 +108,17 @@ determines where the card lands and what escalates:
   escalation event is recorded.
 - If `min_level` would exceed the highest agent level, `needs_human` is set
   and the card leaves all agent queues.
-- `needs_human` may also be set explicitly by any agent, and is **required**
-  for cards labeled `risky` (migrations, destructive ops, prod deploys).
-  Humans clear the flag.
+- `needs_human` is set explicitly — by any agent, or by a human — and is
+  cleared by a human only.
+- A card labeled `risky` (migrations, destructive ops, prod deploys) does
+  **not** imply `needs_human`, and the two would cancel each other out:
+  `needs_human` takes a card out of every agent queue (05-pickup), so a risky
+  card that carried it automatically could never be reached by the L3 agent
+  the label exists to require. A risky card is guarded by **level and review**
+  instead: `min_level 3` to be claimed at all (05-levels), and a human review
+  before `done` (02-reviews). Setting `needs_human` on a risky card stays a
+  decision someone makes on purpose — an agent that judges the work too
+  dangerous to start, or a human keeping agents off it entirely.
 
 ## Reviews
 

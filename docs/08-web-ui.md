@@ -11,7 +11,9 @@ automation needs a human to see.
 - Columns = the 7 stages. Swimlane toggle by `domain`.
 - Cards show: key, title (in user's `default_lang` when an up-to-date
   translation exists, else English + "stale translation" badge), priority,
-  `min_level` chip, flags (`needs_human`, `risky`, blocker count), a
+  `min_level` chip, flags (`needs_human`, `risk`, `suggest_split`), the
+  special labels (`risky`, `spike` — labels, not flags, 04-fields) and the
+  blocker count, a
   **branch-staleness badge** (reported branch state older than the card's
   last attempt — the honest consequence of report-only git state, 07-layout)
   and a live lease indicator (who works, TTL countdown).

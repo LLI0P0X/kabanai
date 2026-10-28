@@ -48,6 +48,7 @@ rework when the enforcement pieces arrive.
 | Doc | Contents |
 |---|---|
 | [task.md](task.md) | Build brief for the implementing agent: reading order, hard constraints, M0+M1 scope, verification |
+| [CLAUDE.md](CLAUDE.md) | Standing working rules for any agent editing this repo — read it before touching code or docs |
 | [docs/01-overview.md](docs/01-overview.md) | Goals, non-goals, components, terminology |
 | [docs/02-lifecycle.md](docs/02-lifecycle.md) | Stages, state machine, failure routing, escalation |
 | [docs/03-data-model.md](docs/03-data-model.md) | SQLite schema, DDL, indexes, reserved-for-future parts |
@@ -58,15 +59,29 @@ rework when the enforcement pieces arrive.
 | [docs/08-web-ui.md](docs/08-web-ui.md) | Web interface pages and features |
 | [docs/09-architecture.md](docs/09-architecture.md) | Stack (FastAPI + React/TS), modular monolith → microservices, config & budgets, worker, deployment |
 | [docs/10-roadmap.md](docs/10-roadmap.md) | Milestones M0–M5 with acceptance criteria |
+| [docs/m0-cli-drive-through.md](docs/m0-cli-drive-through.md) | **Record, not a spec:** the M0 acceptance run — the commands that ran and what the board printed, including one card closed on a branch that never merged |
+| [docs/mcp-sdk-2.3.0-recipe.md](docs/mcp-sdk-2.3.0-recipe.md) | **Record, not a spec:** what the MCP Python SDK 2.x actually does — door, mount, lifespan, token verifier |
 
 Russian translations of the whole set live in [docs/ru/](docs/ru/) — same
 numbering, plus a glossary (RU ↔ code names) in
 [docs/ru/README.md](docs/ru/README.md). English originals stay the wording
-authority: when a translation drifts, both files get fixed.
+authority, and the mirrors are re-synced from them by the maintainer — or by a
+session explicitly tasked with translating. An implementing agent neither reads
+nor edits `docs/ru/` ([CLAUDE.md](CLAUDE.md)).
 
 ## Status
 
-Design phase. No code yet. The docs are the source of truth for intended
-behavior; where code and docs disagree, docs win until they are deliberately
-amended. The first build pass (M0 + M1, runner-less) is specced for handoff in
-[task.md](task.md).
+Partly built. M0 — schema, service layer, CLI, REST transports — is merged, and
+its acceptance run is logged in
+[docs/m0-cli-drive-through.md](docs/m0-cli-drive-through.md). M1 (the agent loop
+over MCP) is being worked on this board's own cards: the bearer check, the tool
+set, payload caps, lease expiry and the declared-not-built boundaries have
+landed; the claim-race fix and the MCP door mount have not, so `main` still
+answers nothing at `/mcp`. `uv run pytest -q` reports the tree's state (68
+tests), and ruff and pyright run clean. No web UI, no runner wrapper, no
+translation service.
+
+The docs are still the source of truth for intended behavior; where code and
+docs disagree, docs win until they are deliberately amended — and the kinds of
+amendment an agent may make are enumerated in [CLAUDE.md](CLAUDE.md). The next
+build pass is specced for handoff in [task.md](task.md).
