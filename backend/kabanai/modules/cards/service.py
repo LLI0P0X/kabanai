@@ -101,6 +101,11 @@ UPDATABLE = frozenset(
 )
 REVIEWER_ROLES = frozenset({"owner", "maintainer"})
 CARD_LEVEL_ONE_FIELDS = frozenset({"context_pointers", "labels"})
+#: Columns docs/04 declares as JSON; they are stored as text, so a raw read hands
+#: back the structure, not a string an agent would have to parse again.
+JSON_COLUMNS = frozenset(
+    {"acceptance", "verification", "context_pointers", "labels", "flags", "i18n"}
+)
 
 
 def _items(value: str) -> list:
@@ -603,6 +608,25 @@ async def payload(conn, *, card_ref: str, include_debriefs: int | None = None) -
     return text
 
 
+async def raw(conn, *, card_ref: str) -> dict[str, Any]:
+    """`get_card_raw` (docs/06): the whole card, JSON columns as JSON, plus the
+    links docs/04 calls derived — the form tooling acts on programmatically.
+
+    The text payload is the agent's cheap view; this is the exact view, so nothing
+    here is capped: a card that will not fit the payload cap is still readable
+    field by field, which is how a producer compresses it.
+    """
+
+    card = await find_card(conn, card_ref)
+    fields = card.model_dump(mode="json")
+    for column in sorted(JSON_COLUMNS & fields.keys()):
+        fields[column] = json.loads(fields[column])
+    return {
+        **fields,
+        "links": [row.model_dump(mode="json") for row in await links_of(conn, card_id=card.id)],
+    }
+
+
 async def raise_level(conn, *, card_ref: str, actor_id: str, failures: int) -> CardRow:
     """Escalation after budget exhaustion (docs/02-attempt-budget).
 
@@ -798,11 +822,52 @@ async def list_stage(
     *,
     project_ref: str | None = None,
     stage: str | None = None,
+    domain: str | None = None,
+    limit: int | None = None,
 ) -> list[CardRow]:
+    """docs/06 `list_cards` selection: the queue in queue order, blocked cards
+    dropped from the live stages (`unblocked_only=true`, always), narrowed by
+    domain and cut at `limit` — the queue's own order decides what a cut keeps.
+    """
+
     project_id = None
     if project_ref is not None:
         project_id = (await find_project(conn, project_ref)).id
     rows = await list_cards(conn, project_id=project_id, stage=stage)
     if stage in ("ready", "in_progress", "review_queue", "in_review"):
         rows = [row for row in rows if not await blocking_open(conn, row.id)]
-    return rows
+    if domain is not None:
+        rows = [row for row in rows if row.domain == domain]
+    return rows[:limit] if limit is not None else rows
+
+
+async def list_rows(
+    conn,
+    *,
+    project_ref: str | None = None,
+    stage: str | None = None,
+    domain: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """docs/06 `list_cards` rows: compact, and never a description.
+
+    The queue is what an agent scans before it picks, so the columns it selects on
+    are the whole answer — descriptions belong to `get_card`, one card at a time.
+    """
+
+    return [
+        {
+            "key": row.key,
+            "title": row.title_en,
+            "priority": row.priority,
+            "stage": row.stage,
+            "min_level": row.min_level,
+        }
+        for row in await list_stage(
+            conn,
+            project_ref=project_ref,
+            stage=stage,
+            domain=domain,
+            limit=limit,
+        )
+    ]

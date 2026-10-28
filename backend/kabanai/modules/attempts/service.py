@@ -238,18 +238,31 @@ async def heartbeat(
     actor_id: str,
     attempt_ref: str | None = None,
 ) -> AttemptRow:
-    """`heartbeat`, and the refresh every authenticated call performs
-    (docs/05-leases): `lease_expires_at = now + TTL`, `heartbeat_at` recorded.
+    """`heartbeat`: `lease_expires_at = now + TTL`, `heartbeat_at` recorded.
 
-    There is no renewal cap, but an attempt older than `lease.stale_factor` x
-    TTL gets the `needs_human` flag instead of another silent renewal, and a
-    lease that already died is a `STALE_LEASE` refusal — the agent must stop
-    and re-read the card.
+    docs/06 amendment (M1): this is the *only* refresh. docs/05's "any MCP call by
+    the attempt refreshes automatically" is the runner wrapper's duty, and the wrapper
+    does not exist in the runner-less MVP — an agent renews by calling this tool
+    explicitly, and the backstop stays lease expiry (docs/05: housekeeping expires a
+    dead lease, applies `timeout` routing, card returns to `ready`).
+
+    Only the actor that produced the attempt refreshes it: naming another actor's
+    `attempt_id` would keep that lease alive on someone else's behalf
+    (`NOT_LEASE_HOLDER`). There is no renewal cap, but an attempt older than
+    `lease.stale_factor` x TTL gets the `needs_human` flag instead of another silent
+    renewal, and a lease that already died is a `STALE_LEASE` refusal — the agent must
+    stop and re-read the card.
     """
 
     project = await find_project(conn, project_ref)
     if attempt_ref is not None:
         attempt = await find_attempt(conn, attempt_ref)
+        if attempt.actor_id != actor_id:
+            raise reject(
+                NOT_LEASE_HOLDER,
+                f"attempt {attempt.id} was produced by another actor; only its owner refreshes it",
+                details={"owner": attempt.actor_id, "caller": actor_id},
+            )
     else:
         found = await lease_of(conn, project_id=project.id, actor_id=actor_id)
         if found is None:
@@ -293,6 +306,7 @@ async def complete(
     *,
     attempt_ref: str,
     outcome: str,
+    actor_id: str | None = None,
     verification_results: list[dict] | None = None,
     pointers: dict | None = None,
     usage: dict | None = None,
@@ -300,6 +314,12 @@ async def complete(
     """`complete_attempt`: closes the row's life as `completed` and records the
     debrief verdict as `outcome` (docs/03-notes: `status` is about the row,
     `outcome` is the verdict). Idempotent per attempt_id.
+
+    docs/06 amendment: a caller that can be named is checked against the row. An agent
+    may only close the attempt it produced — closing another agent's attempt would
+    publish an `attempt.completed` the producing session never made (`NOT_LEASE_HOLDER`).
+    A human, or the CLI working by hand with no bearer to name (`actor_id=None`), is the
+    documented exception: docs/02's reviewer rule mirrored for closing.
 
     Success with declared verification commands is enforced where the card
     enters `review_queue` (docs/02, docs/06), not here, so an agent reporting
@@ -322,6 +342,15 @@ async def complete(
             f"(outcome {attempt.outcome})",
         )
     card = await find_card(conn, attempt.card_id)
+    if actor_id is not None and actor_id != attempt.actor_id:
+        caller_level = await level_of(conn, project_id=card.project_id, actor_id=actor_id)
+        if caller_level is not None:
+            raise reject(
+                NOT_LEASE_HOLDER,
+                f"attempt {attempt.id} was produced by {attempt.actor_id}; "
+                f"{actor_id} does not hold it",
+                details={"owner": attempt.actor_id, "caller": actor_id},
+            )
     settings = await resolve(conn, card.project_id)
     fields: dict[str, Any] = {"outcome": outcome}
     if verification_results is not None:
@@ -350,6 +379,7 @@ async def post_debrief(
     conn,
     *,
     attempt_ref: str,
+    actor_id: str | None = None,
     failure_class: str,
     summary: str,
     pointers: dict | None = None,
@@ -362,7 +392,9 @@ async def post_debrief(
 
     The card move is attributed to whoever produced the attempt, because that
     actor owns the lease the routing releases; the posting actor may be another
-    human re-debriefing an old row.
+    human re-debriefing an old row. An agent is not that exception (docs/06 amendment):
+    filing a debrief for someone else's attempt would route that card on a failure the
+    other session never reported, so it answers `NOT_LEASE_HOLDER`.
     """
 
     if failure_class not in FAILURE_CLASSES:
@@ -381,6 +413,15 @@ async def post_debrief(
         )
     mover = attempt.actor_id
     card = await find_card(conn, attempt.card_id)
+    if actor_id is not None and actor_id != attempt.actor_id:
+        caller_level = await level_of(conn, project_id=card.project_id, actor_id=actor_id)
+        if caller_level is not None:
+            raise reject(
+                NOT_LEASE_HOLDER,
+                f"attempt {attempt.id} was produced by {attempt.actor_id}; "
+                f"only a human re-debriefs an older row",
+                details={"owner": attempt.actor_id, "caller": actor_id},
+            )
     settings = await resolve(conn, card.project_id)
     require_tokens("attempt.summary", summary, settings.limits.debrief_summary_tokens)
     fields: dict[str, Any] = {
@@ -602,15 +643,37 @@ async def failures_at_level(conn, *, card_id: str, level: int) -> int:
     return count
 
 
-async def next_task(conn, *, project_ref: str, actor_id: str) -> tuple[CardRow, AttemptRow]:
+async def next_task(
+    conn,
+    *,
+    project_ref: str,
+    actor_id: str,
+    domains: list[str] | None = None,
+) -> tuple[CardRow, AttemptRow]:
     """`next_task` (docs/05-pickup): the server selects, then atomically claims —
     one call, one transaction, so the returned card is already leased.
+
+    docs/06 lets the caller ask for a domain (`{project?, domains?}`): the request
+    narrows the actor's own domains, never widens them — an actor restricted to
+    `code` asking for `docs` gets an empty queue, not a docs card.
     """
 
     project = await find_project(conn, project_ref)
     level = await level_of(conn, project_id=project.id, actor_id=actor_id)
-    domains = await domains_of(conn, project_id=project.id, actor_id=actor_id)
-    rows = await pickable(conn, project_id=project.id, level=level, domains=domains or None)
+    held = await domains_of(conn, project_id=project.id, actor_id=actor_id)
+    # An empty `held` means the actor is unrestricted; either way a caller's request
+    # narrows the queue and never widens it, and an intersection that comes out empty
+    # is an empty queue, not "unrestricted" (`pickable` reads empty as no filter).
+    allowed = held
+    if domains:
+        allowed = [d for d in held if d in domains] if held else list(domains)
+    if domains and not allowed:
+        raise reject(
+            NO_TASK,
+            f"the requested domains {sorted(domains)} are outside the actor's {sorted(held)}",
+            details={"project": project.name, "level": level, "requested": sorted(domains)},
+        )
+    rows = await pickable(conn, project_id=project.id, level=level, domains=allowed or None)
     if not rows:
         raise reject(
             NO_TASK,

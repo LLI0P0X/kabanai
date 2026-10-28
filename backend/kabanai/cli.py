@@ -42,7 +42,7 @@ from .modules.attempts.service import release as release_lease
 from .modules.cards.service import (
     comment,
     find_card,
-    list_stage,
+    list_rows,
 )
 from .modules.cards.service import (
     create as create_card,
@@ -196,6 +196,7 @@ class _Parser:
         lst.add_argument("--project")
         lst.add_argument("--stage")
         lst.add_argument("--limit", type=int)
+        lst.add_argument("--domain")
         say = self.group("card").add_parser("comment")
         say.add_argument("key")
         say.add_argument("--actor", required=True)
@@ -365,19 +366,13 @@ async def _card_comment(conn, args: argparse.Namespace) -> object:
 
 
 async def _card_list(conn, args: argparse.Namespace) -> object:
-    rows = await list_stage(conn, project_ref=args.project, stage=args.stage)
-    if args.limit is not None:
-        rows = rows[: args.limit]
-    return [
-        {
-            "key": row.key,
-            "title": row.title_en,
-            "priority": row.priority,
-            "stage": row.stage,
-            "min_level": row.min_level,
-        }
-        for row in rows
-    ]
+    return await list_rows(
+        conn,
+        project_ref=args.project,
+        stage=args.stage,
+        domain=args.domain,
+        limit=args.limit,
+    )
 
 
 async def _card_next(conn, args: argparse.Namespace) -> object:

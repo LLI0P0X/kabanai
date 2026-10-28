@@ -35,12 +35,12 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | Tool | Min level | Args → effect |
 |---|---|---|
 | `whoami` | — | → `{id, kind, name, scopes, projects[] {id, role, level, domains}, leases[] {attempt, card_id, lease_expires_at}}` — the one answer `actors.service.present` gives (both doors call it; `level` is null for a human) |
-| `next_task` | 1 | `{project?, domains?}` → claims and returns the top eligible card (atomic claim + lease creation, 05-pickup). Returns `NO_TASK` otherwise |
+| `next_task` | 1 | `{project, domains?}` → claims and returns the top eligible card (atomic claim + lease creation, 05-pickup). Returns `NO_TASK` otherwise. **M1 amendment:** `project` is required — a pick that named none would guess which of the token's scopes to read, and levels, domains, TTLs and queue order are all per project. `domains` narrows the actor's own domains, never widens them: a request outside them answers `NO_TASK`, not "unrestricted" |
 | `claim_task` | 1 | `{card_key}` → lease, or `ALREADY_CLAIMED {assignee, expires_at}` |
-| `heartbeat` | — | `{attempt_id?}` → refresh lease (implicit on any authenticated call; explicit call exists for long quiet periods) |
+| `heartbeat` | — | `{attempt_id?, project?}` → refresh lease: `lease_expires_at = now + TTL`, `heartbeat_at` recorded. Only the actor that produced the attempt refreshes it (`NOT_LEASE_HOLDER`). A dead lease is `STALE_LEASE`, not a renewal. **M1 amendment:** this explicit call is the *only* refresh — docs/05's "automatic on any MCP call" is the runner wrapper's duty and the wrapper lands past M1, so a worker that goes quiet is closed by lease expiry rather than renewed behind its back; `project` is needed when no `attempt_id` is named, because TTL and the stale window are read from it |
 | `get_card` | 1 | `{card_key, include_debriefs?: 0..N}` → agent-facing text payload (04-payload). Default N = `limits.debriefs_in_payload`; `0` suppresses the section, a value above N is clamped — the board's own width wins, and nothing is padded to the request. A payload over `limits.card_payload_tokens` answers `BUDGET` with the measured count and the cap, **never** a truncated card: the read is refused as a whole, so a card too wide to read is as visible as a card too wide to write |
 | `get_card_raw` | 1 | `{card_key}` → full JSON card incl. links, flags |
-| `list_cards` | 1 | `{project, stage?, domain?, unblocked_only=true, limit}` → compact rows (key, title, priority, stage, min_level). Never returns descriptions |
+| `list_cards` | 1 | `{project, limit, stage?, domain?}` → compact rows (key, title, priority, stage, min_level). Never returns descriptions. `limit` is required so a scan has an end the caller chose; `unblocked_only` is fixed true (02: blocked cards never appear in a live stage) — there is no flag that asks for them, and `limit` cuts the queue's own order, so what a cut keeps is the queue deciding |
 | `get_attempts` | 1 | `{card_key, limit?}` → debrief history (for archaeology) |
 | `update_card` | refiner fields: 2 | `{card_key, fields}` — L1 may update only `context_pointers`, `labels`. L2 may update spec fields (`title_en`, `description_en`, `acceptance`, `verification`, `docs_notes`, `priority`, `min_level` (up only — lowering requires human), `branch`) |
 | `move_stage` | stage-dependent (02 table) | `{card_key, to, reason}` — validated against the state machine; illegal move → error with the legal set |
@@ -76,6 +76,13 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   the flags `needs_human`, `risk`, `suggest_split` are what `clear` accepts.
 - **Idempotency**: `claim_task` and `complete_attempt` are idempotent per
   `(attempt_id)` — safe to retry after network failure.
+- **Closing belongs to the producer.** `complete_attempt`, `post_debrief` and
+  `heartbeat` act on an attempt the *bearer* produced; naming another actor's
+  `attempt_id` answers `NOT_LEASE_HOLDER` — an MCP tool takes no actor argument, so the
+  bearer is the only caller there is, and closing someone else's attempt would audit an
+  `attempt.completed` no session made. docs/02's reviewer rule mirrored for closing.
+  A human re-debriefing an older row by hand is the exception the CLI serves; an agent
+  is not.
 - **No raw SQL, no direct table access** through MCP. Everything goes
   through tools so invariants (leases, state machine, levels) hold.
 - **Declared, not built.** `create_subtask`, `split_card`, `record_review`

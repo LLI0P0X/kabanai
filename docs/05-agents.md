@@ -56,7 +56,7 @@ the loser gets `ALREADY_CLAIMED` with the current assignee name.
 |---|---|
 | Lease TTL (agent) | 45 min — `lease.agent_ttl_min` |
 | Lease TTL (human) | 7 days — `lease.human_ttl_days` |
-| Heartbeat | automatic: any MCP call by the attempt refreshes `lease_expires_at = now + TTL` |
+| Heartbeat | explicit at M1: `heartbeat` refreshes `lease_expires_at = now + TTL`, `heartbeat_at` recorded, and only the actor that produced the attempt may refresh it. "Any MCP call refreshes automatically" is the runner wrapper's duty — the wrapper lands past M1, so until then a worker that goes quiet is closed by lease expiry, not renewed behind its back |
 | Staleness | no renewal cap, but an attempt older than `lease.stale_factor` (default 3) × TTL triggers an event + `needs_human` if still leased |
 
 Expired lease → attempt `status=expired`, auto-debrief (class `timeout`,

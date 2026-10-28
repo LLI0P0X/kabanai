@@ -1,25 +1,43 @@
 """MCP tool handlers: one function per docs/06 tool, one service call per handler.
 
-The rules stay in the module services; what a handler does is resolve the names its
-arguments carry to ids, ask the door for one connection, call one service function
-and hand back its result. A refusal is rendered here, once: the SDK swallows an
-unhandled exception into `Error executing tool <name>` and logs the original
-(*verified* against 2.3.0), so letting `Rejected` escape would lose the code, the
-message and the `legal` set the docs name as the contract.
+What a handler adds to the service layer is exactly three things: it resolves the
+names its arguments carry (`card_key`, `attempt_id`, `project`) to the ids the
+services ask for, it asks `actors.service.authenticate` who the bearer is for the
+project the call acts on — the same call REST makes — and it calls one service
+function. Levels, roles, the state machine, the lease rules and the caps all live
+in the services, so the door cannot skip a check the CLI would have made.
 
-`TOOLS` is the registry the door installs; the order here is the order of the
-docs/06 table, so the tool list a client discovers reads like the doc.
+A refusal is rendered here, once: the SDK swallows an unhandled exception into
+`Error executing tool <name>` and logs the original (*verified* against 2.3.0), so
+letting `Rejected` escape would lose the code, the message and the `legal` set the
+docs name as the contract.
+
+`TOOLS` is the registry the door installs, in the order of the docs/06 table — the
+tools M1 builds. The four declared boundaries of that table (`create_subtask`,
+`split_card`, `record_review`, `request_merge`) come with KBN-7; a door without a
+tool simply does not offer it.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 
-from ..core.db import readonly
-from ..core.errors import Rejected, refusal
-from ..modules.actors.service import present
+from ..core.db import readonly, transaction
+from ..core.errors import UNKNOWN_PROJECT, Rejected, refusal, reject
+from ..modules.actors.service import authenticate, present
+from ..modules.attempts.service import claim, complete, find_attempt, history
+from ..modules.attempts.service import heartbeat as touch_lease
+from ..modules.attempts.service import next_task as pick_next
+from ..modules.attempts.service import post_debrief as file_debrief
+from ..modules.cards.service import comment, find_card, flag, list_rows, payload, raw
+from ..modules.cards.service import move as move_card
+from ..modules.cards.service import update as write_fields_through
+from ..modules.gitops.service import link as link_branch_of
+from ..modules.gitops.service import report as report_of
+from ..modules.projects.service import find_project
 
 
 def _presented() -> str:
@@ -35,6 +53,39 @@ def _presented() -> str:
     return "" if token is None else token.token
 
 
+async def _actor_on_card(conn, card_ref: str) -> str:
+    """The bearer's actor id, checked against the project that card lives in.
+
+    The card is looked up first because docs/06 scopes a tool to "the project a tool
+    acts on": a name the board does not know answers `UNKNOWN_CARD`, a bearer that
+    reaches the project opens the door and the service then owns every rule.
+    """
+
+    card = await find_card(conn, card_ref)
+    return (await authenticate(conn, presentation=_presented(), project_id=card.project_id)).id
+
+
+async def _actor_on_project(conn, project_ref: str) -> str:
+    """Same question for a call that names a project rather than a card."""
+
+    project = await find_project(conn, project_ref)
+    return (await authenticate(conn, presentation=_presented(), project_id=project.id)).id
+
+
+async def _actor_on_attempt(conn, attempt_ref: str) -> tuple[str, str]:
+    """The bearer's actor id and the project an attempt's card lives in.
+
+    A tool that acts on an attempt is scoped through that attempt's card — an attempt
+    row names no project itself, and inventing one from the token's scopes would pick
+    a TTL the attempt never had.
+    """
+
+    attempt = await find_attempt(conn, attempt_ref)
+    card = await find_card(conn, attempt.card_id)
+    who = await authenticate(conn, presentation=_presented(), project_id=card.project_id)
+    return who.id, card.project_id
+
+
 async def whoami() -> dict[str, object]:
     """docs/06 `whoami`: actor id, level, project scopes, current live lease if any.
 
@@ -48,4 +99,402 @@ async def whoami() -> dict[str, object]:
         return refusal(exc)
 
 
-TOOLS: list[Callable[..., object]] = [whoami]
+async def next_task(project: str, domains: list[str] | None = None) -> dict[str, object]:
+    """docs/06 `next_task`: the server picks and claims in one breath.
+
+    The doc leaves `project` optional; a pick that names none would have to guess which
+    project's levels, domains, TTLs and queue order to read, and the token's scopes can
+    hold several — so the project is required here, and `domains` only narrows the
+    actor's own domains.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_project(conn, project)
+            card, attempt = await pick_next(
+                conn,
+                project_ref=project,
+                actor_id=actor,
+                domains=domains,
+            )
+            return {
+                "key": card.key,
+                "attempt": attempt.id,
+                "stage": card.stage,
+                "lease_expires_at": attempt.lease_expires_at,
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def claim_task(card_key: str) -> dict[str, object]:
+    """docs/06 `claim_task`: the atomic claim; a lost race answers `ALREADY_CLAIMED`.
+
+    Re-claiming while the bearer still holds the lease is idempotent per `attempt_id`
+    (docs/06 conventions) — `attempts.service.claim` returns the same lease.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            card, attempt = await claim(conn, card_ref=card_key, actor_id=actor)
+            return {
+                "key": card.key,
+                "attempt": attempt.id,
+                "stage": card.stage,
+                "lease_expires_at": attempt.lease_expires_at,
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def heartbeat(
+    attempt_id: str | None = None,
+    project: str | None = None,
+) -> dict[str, object]:
+    """docs/06 `heartbeat`: a lease refresh, so a quiet worker stays alive.
+
+    docs/06 amendment (M1): this explicit call is the *only* refresh. docs/05's "any MCP
+    call by the attempt refreshes automatically" belongs to the runner wrapper, which the
+    runner-less MVP does not have; expiry stays the backstop, so a worker that goes quiet
+    loses its lease and gets the `timeout` debrief rather than a silent renewal.
+
+    With an `attempt_id` the project comes from that attempt's card; without one the
+    caller names the project, because TTL and the stale window are read from that
+    project's settings — naming neither would make the door invent a window. Either way
+    the bearer is the caller, and only the actor that produced the attempt refreshes it.
+    """
+
+    try:
+        async with transaction() as conn:
+            if attempt_id is not None:
+                actor, project_ref = await _actor_on_attempt(conn, attempt_id)
+                target = attempt_id
+            elif project is not None:
+                actor = await _actor_on_project(conn, project)
+                project_ref, target = project, None
+            else:
+                raise reject(
+                    UNKNOWN_PROJECT,
+                    "heartbeat needs the attempt to refresh or the project whose lease it holds",
+                )
+            row = await touch_lease(
+                conn,
+                project_ref=project_ref,
+                actor_id=actor,
+                attempt_ref=target,
+            )
+            return {
+                "attempt": row.id,
+                "heartbeat_at": row.heartbeat_at,
+                "lease_expires_at": row.lease_expires_at,
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def get_card(card_key: str, include_debriefs: int | None = None) -> dict[str, object]:
+    """docs/06 `get_card`: the agent-facing text payload, or `BUDGET`.
+
+    Rendered and capped by `cards.service.payload` — the same text `kabanai card show`
+    and REST hand back, so the two doors read one card the same way.
+    """
+
+    try:
+        async with readonly() as conn:
+            card = await find_card(conn, card_key)
+            await authenticate(conn, presentation=_presented(), project_id=card.project_id)
+            text = await payload(conn, card_ref=card.id, include_debriefs=include_debriefs)
+            return {"key": card.key, "payload": text}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def get_card_raw(card_key: str) -> dict[str, object]:
+    """docs/06 `get_card_raw`: the whole card, JSON columns as JSON, links included.
+
+    Uncapped on purpose — `get_card` is the cheap view, this is the exact one, and a
+    card too wide for the payload cap is still readable field by field.
+    """
+
+    try:
+        async with readonly() as conn:
+            card = await find_card(conn, card_key)
+            await authenticate(conn, presentation=_presented(), project_id=card.project_id)
+            return await raw(conn, card_ref=card.id)
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def list_cards(
+    project: str,
+    limit: int,
+    stage: str | None = None,
+    domain: str | None = None,
+) -> dict[str, object]:
+    """docs/06 `list_cards`: compact rows, never descriptions.
+
+    `limit` is required (docs/06 lists it with no `?`) so a scan has an end the caller
+    chose; blocked cards are already dropped from the live stages, which is why the doc
+    states `unblocked_only=true` as behavior rather than as a knob to turn off.
+    """
+
+    try:
+        async with readonly() as conn:
+            await _actor_on_project(conn, project)
+            return {
+                "cards": await list_rows(
+                    conn,
+                    project_ref=project,
+                    stage=stage,
+                    domain=domain,
+                    limit=limit,
+                )
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, object]:
+    """docs/06 `get_attempts`: the debrief history, newest first.
+
+    An agent reads it before it retries: the summaries say what already failed.
+    """
+
+    try:
+        async with readonly() as conn:
+            await _actor_on_card(conn, card_key)
+            return {
+                "attempts": [
+                    {
+                        "attempt": row.id,
+                        "actor": row.actor_id,
+                        "status": row.status,
+                        "outcome": row.outcome,
+                        "failure_class": row.failure_class,
+                        "summary": row.summary,
+                    }
+                    for row in await history(conn, card_ref=card_key, limit=limit)
+                ]
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def update_card(card_key: str, fields: dict) -> dict[str, object]:
+    """docs/06 `update_card`: field edits through the whitelist and level rules.
+
+    `cards.service.update` decides what the level may touch and refuses an edit that
+    would push the rendered card past the payload cap; the handler only says which card.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            card = await write_fields_through(
+                conn,
+                card_ref=card_key,
+                actor_id=actor,
+                fields=fields,
+            )
+            return {"key": card.key, "stage": card.stage, "fields": sorted(fields)}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def move_stage(card_key: str, to: str, reason: str) -> dict[str, object]:
+    """docs/06 `move_stage`: the state machine answers; an illegal move names the legal set.
+
+    The reason is stored in the event payload — a stage move with no stated reason is
+    unanswerable later, which is why docs/06 requires it.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            card = await move_card(
+                conn,
+                card_ref=card_key,
+                actor_id=actor,
+                to_stage=to,
+                reason=reason,
+            )
+            return {"key": card.key, "stage": card.stage}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def complete_attempt(
+    attempt_id: str,
+    outcome: str,
+    verification_results: list[dict] | None = None,
+    pointers: dict | None = None,
+) -> dict[str, object]:
+    """docs/06 `complete_attempt`: closes the row's life as `completed`.
+
+    Idempotent per `attempt_id` (docs/06 conventions): a retry after a lost network
+    response re-answers the same row instead of closing it and auditing it twice. The
+    bearer is handed to the service as the caller, so an agent naming someone else's
+    attempt answers `NOT_LEASE_HOLDER`; entering `review_queue` with `outcome=success`
+    stays gated where `cards.service.move` asks.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor, _scope = await _actor_on_attempt(conn, attempt_id)
+            row = await complete(
+                conn,
+                attempt_ref=attempt_id,
+                actor_id=actor,
+                outcome=outcome,
+                verification_results=verification_results,
+                pointers=pointers,
+            )
+            return {"attempt": row.id, "status": row.status, "outcome": row.outcome}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def post_debrief(
+    attempt_id: str,
+    failure_class: str,
+    summary: str,
+    pointers: dict,
+    suggestion: str | None = None,
+) -> dict[str, object]:
+    """docs/06 `post_debrief`: closes as failure and applies the docs/02 routing.
+
+    The summary is measured against `limits.debrief_summary_tokens` before anything is
+    written; the card's destination comes from the routing table, not from the caller.
+    `pointers` is required because docs/06 lists it without a `?` — an agent that cannot
+    name a pointer yet passes `{}`. The bearer is the caller the service checks: an agent
+    may only debrief the attempt it produced.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor, _scope = await _actor_on_attempt(conn, attempt_id)
+            row = await file_debrief(
+                conn,
+                attempt_ref=attempt_id,
+                actor_id=actor,
+                failure_class=failure_class,
+                summary=summary,
+                pointers=pointers,
+                suggestion=suggestion,
+            )
+            return {
+                "attempt": row.id,
+                "status": row.status,
+                "outcome": row.outcome,
+                "failure_class": row.failure_class,
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def add_comment(card_key: str, text: str) -> dict[str, object]:
+    """docs/06 `add_comment`: prose for the card, audited as `comment.added`.
+
+    A comment changes no state — the state machine, the flags and the branches are
+    moved by the tools that name them.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            card = await comment(conn, card_ref=card_key, actor_id=actor, text=text)
+            return {"key": card.key, "comment": "added"}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def flag_card(
+    card_key: str,
+    set: dict | None = None,
+    clear: list[str] | None = None,
+) -> dict[str, object]:
+    """docs/06 `flag_card`: the flags, with `blocked_by` routed to a link.
+
+    `cards.service.flag` refuses an agent clearing `needs_human` — the escalation is a
+    human's decision — and sends `set: {blocked_by: key}` to `link`, because blocked is
+    a link in docs/02, not a flag.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            card = await flag(conn, card_ref=card_key, actor_id=actor, set=set, clear=clear)
+            return {"key": card.key, "flags": json.loads(card.flags)}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def link_branch(card_key: str, branch: str, base: str) -> dict[str, object]:
+    """docs/06 `link_branch`: the ledger learns where this card is worked on.
+
+    The service owns the branch namespace and stacked bases (docs/07); nothing here
+    touches a repository.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            row = await link_branch_of(
+                conn,
+                card_ref=card_key,
+                branch=branch,
+                base=base,
+                actor_id=actor,
+            )
+            return {"branch": row.branch, "base": row.base, "status": row.status}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+async def report_branch_state(
+    card_key: str,
+    branch: str,
+    state: str,
+    head_sha: str | None = None,
+) -> dict[str, object]:
+    """docs/06 `report_branch_state`: the agent's own report of branch state.
+
+    Never probed (docs/07): the server stores what the caller says it did, and `done`
+    later checks that ledger.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            row = await report_of(
+                conn,
+                card_ref=card_key,
+                branch=branch,
+                state=state,
+                head_sha=head_sha,
+                actor_id=actor,
+            )
+            return {"branch": row.branch, "status": row.status, "head_sha": row.head_sha}
+    except Rejected as exc:
+        return refusal(exc)
+
+
+TOOLS: list[Callable[..., object]] = [
+    whoami,
+    next_task,
+    claim_task,
+    heartbeat,
+    get_card,
+    get_card_raw,
+    list_cards,
+    get_attempts,
+    update_card,
+    move_stage,
+    complete_attempt,
+    post_debrief,
+    add_comment,
+    flag_card,
+    link_branch,
+    report_branch_state,
+]
