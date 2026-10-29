@@ -130,3 +130,20 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
 3. Multi-agent on one card: currently forbidden (one lease). Revisit if
    L2 "plan agent" + L1 "execute agent" pairs prove worth it — would be a
    second lease *kind*, not a schema change.
+4. Correcting a branch report that turns out to be wrong. 07-branch-policy
+   names `open → pushed → merged | abandoned` and says nothing about a branch
+   whose recorded state git disproves afterwards. The board met exactly that
+   on 2026-10-29: a card sat `done` on a `merged` row whose sha is not an
+   ancestor of the default branch, and the repair was a second report saying
+   `abandoned` — an act no passage authorises. Decide: may a report be
+   corrected at all, must the correction carry a reason, and does it reopen
+   the card or only write an event.
+5. What a `merged` report does beyond the ledger. 07-merging promises that the
+   report also "resolves `blocked_by` links pointing at the card". The build
+   does not do it, and no milestone above claims it. Either the M2 merge
+   machinery owns it — the reading M1 implements — or 07-merging stops
+   promising it at M1.
+6. `serving.mcp_path` is used exactly as given (09-config, 09-enforcement). A
+   value without a leading slash moves the door somewhere nobody asked for,
+   instead of failing at startup. Is a closed shape — starts with `/`, no
+   trailing slash — a validation rule, and does a bad value refuse startup?
