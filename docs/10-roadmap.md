@@ -133,6 +133,9 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
    model in tokens of work — needs calibration runs on the real repos.
 2. Whether `verification` commands run in a container by default (devops
    cards can be destructive) — decide before opening devops execution.
+3. Multi-agent on one card: currently forbidden (one lease). Revisit if
+   L2 "plan agent" + L1 "execute agent" pairs prove worth it — would be a
+   second lease *kind*, not a schema change.
 
 Settled on 2026-10-29, and written where the behavior lives rather than here:
 what a `merged` report does beyond writing the ledger row (07-merging — the
