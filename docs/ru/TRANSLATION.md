@@ -17,15 +17,15 @@ no column for it because there is no choice to make.
 | --- | --- | --- |
 | `README.md` | `802c1fa5b2d2810c72a9662cb79dc37e788d166afa69bea8e10549719419225f` | 2026-10-29 |
 | `docs/01-overview.md` | `0b8dc243f68b76e45489b89d808cb3029b8bc8e887be58a01a4ece0b51592d0c` | 2026-10-29 |
-| `docs/02-lifecycle.md` | `924865d5f7c9ec02d47bfc1c3e9fe02acd10706e728bd61c98c815d6490068dc` | 2026-10-29 |
+| `docs/02-lifecycle.md` | `befbce9a80caa788b3e572bac37834dcc5a0e897f9aca1fda9ecc132fadffe03` | 2026-10-29 |
 | `docs/03-data-model.md` | `36603fdfe5567f7f11b0d98bae54a0bd416fcea612c13039bc6a2eea36415be0` | 2026-10-29 |
 | `docs/04-card-spec.md` | `fee484cfce9ddb34b8ddc1bb97b1748f52e19561e4becf6e8434ca59b572c537` | 2026-10-29 |
 | `docs/05-agents.md` | `9bfcdbe5cf532471811fd721134a322c56e109fe04d36edb388fd5be1823646b` | 2026-10-29 |
 | `docs/06-mcp-api.md` | `2dfb606ad40cd858b048f80d07cfadd72541dd645e0bad3121e16e1b90ad0b6a` | 2026-10-29 |
-| `docs/07-git-integration.md` | `eb439d22019860b61a1d81ff24db4297c21893e4221c1939f736a68d827f882a` | 2026-10-29 |
+| `docs/07-git-integration.md` | `24235661ad8f80d17213e8d65cf6f5a224c385029ea91e18a9d13bc332a792b9` | 2026-10-29 |
 | `docs/08-web-ui.md` | `bf9bb38da5ce0b10e8cec12a9bf28682adbef4cac84769d78c232673cf4053f8` | 2026-10-29 |
-| `docs/09-architecture.md` | `ac3ac7942b1c330351e99251f0621cf4fc9754555e2093d6e56e476563cb332f` | 2026-10-29 |
-| `docs/10-roadmap.md` | `f0371e9234c2a7d410f788b74856741713884a1f00fa5167a05852bc03779ae2` | 2026-10-29 |
+| `docs/09-architecture.md` | `bf20060dab996014ce51eaf8aadfc96c49b07d95996e46705d5e4b85ca0b36fd` | 2026-10-29 |
+| `docs/10-roadmap.md` | `541167cc32e7eae297ca68a23a296c14281fd464c12e9236856bb91750f20e2d` | 2026-10-29 |
 
 ## Not mirrored, on purpose
 
