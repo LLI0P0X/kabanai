@@ -1,0 +1,82 @@
+# Russian mirrors: what each one was translated from
+
+This file is a **ledger, not prose**. It records, for every English original in
+this repository, the exact bytes the Russian mirror under `docs/ru/` was
+translated from. A row whose hash no longer matches the file on disk means one
+thing: **a translation card is owed**. It never means "the coder who moved the
+English text should translate it" — a developer agent is not allowed to read or
+write this directory (CLAUDE.md, task.md).
+
+Who writes this file: a `docs-ru-sync` card, or the drift machinery that opens
+one. Never a coding card, and never to make a failing check quiet.
+
+Each row's Russian counterpart is the **same path under `docs/ru/`** — there is
+no column for it because there is no choice to make.
+
+| English original | SHA-256 at translation time | Translated on |
+| --- | --- | --- |
+| `README.md` | `802c1fa5b2d2810c72a9662cb79dc37e788d166afa69bea8e10549719419225f` | 2026-10-29 |
+| `docs/01-overview.md` | `0b8dc243f68b76e45489b89d808cb3029b8bc8e887be58a01a4ece0b51592d0c` | 2026-10-29 |
+| `docs/02-lifecycle.md` | `924865d5f7c9ec02d47bfc1c3e9fe02acd10706e728bd61c98c815d6490068dc` | 2026-10-29 |
+| `docs/03-data-model.md` | `36603fdfe5567f7f11b0d98bae54a0bd416fcea612c13039bc6a2eea36415be0` | 2026-10-29 |
+| `docs/04-card-spec.md` | `fee484cfce9ddb34b8ddc1bb97b1748f52e19561e4becf6e8434ca59b572c537` | 2026-10-29 |
+| `docs/05-agents.md` | `9bfcdbe5cf532471811fd721134a322c56e109fe04d36edb388fd5be1823646b` | 2026-10-29 |
+| `docs/06-mcp-api.md` | `2dfb606ad40cd858b048f80d07cfadd72541dd645e0bad3121e16e1b90ad0b6a` | 2026-10-29 |
+| `docs/07-git-integration.md` | `eb439d22019860b61a1d81ff24db4297c21893e4221c1939f736a68d827f882a` | 2026-10-29 |
+| `docs/08-web-ui.md` | `bf9bb38da5ce0b10e8cec12a9bf28682adbef4cac84769d78c232673cf4053f8` | 2026-10-29 |
+| `docs/09-architecture.md` | `ac3ac7942b1c330351e99251f0621cf4fc9754555e2093d6e56e476563cb332f` | 2026-10-29 |
+| `docs/10-roadmap.md` | `f0371e9234c2a7d410f788b74856741713884a1f00fa5167a05852bc03779ae2` | 2026-10-29 |
+
+## Not mirrored, on purpose
+
+| English original | Why there is no Russian row |
+| --- | --- |
+| `docs/m0-cli-drive-through.md` | A record of what was observed on M0, not a spec; the rule that records are not specs (README, "Records, not specs") keeps it out of the mirrored set. |
+| `docs/mcp-sdk-2.3.0-recipe.md` | The same: a dated recipe pinned to library versions, written for whoever re-pins them next. |
+
+A new English doc under `docs/` needs a row here. Adding the row is the
+translation card's job, not the card that wrote the English text.
+
+## How drift is read
+
+```console
+$ sha256sum README.md docs/0*.md docs/1[0-9]*.md
+```
+
+…compared against the table above: a file whose current hash differs from its
+row is **drifted**, and the fix is a card labeled `docs-ru-sync`, never an edit
+from the coding branch that moved the English. This comparison is done by hand
+until the drift checker exists (KBN-12); the checker reads the English files and
+this table only, so it can run without anyone reading Russian, and it opens the
+sync card itself rather than failing a coding card's test suite.
+
+The board cannot notice any of this by itself: it holds no repositories and runs
+no git (07-git-integration), so the signal lives in the repository. A user who
+keeps documentation in several languages in their own project wires the card
+creation they want — a commit hook calling `kabanai card add` is enough — and
+that wiring is theirs, not a board feature (09-architecture).
+
+---
+
+# Русские зеркала: с чего переведено каждое
+
+Это **журнал, а не текст**. Он хранит для каждого английского оригинала ровно те
+байты, с которых было переведено русское зеркало в `docs/ru/`. Если хеш строки
+больше не совпадает с файлом на диске, это значит одно: **нужна карточка на
+перевод**. Это никогда не значит, что переводить должен тот, кто правил
+английский, — разработчику-агенту нельзя ни читать этот каталог, ни писать в
+него (CLAUDE.md, task.md).
+
+Кто пишет этот файл: карточка с меткой `docs-ru-sync` или машинерия, которая
+такую карточку открывает. Карточка-разработчик — нет, и никогда — чтобы
+заставить проверялку молчать.
+
+Русское зеркало каждой строки лежит под **тем же именем в `docs/ru/`**: колонки
+для этого нет, потому что выбора нет.
+
+Отсутствуют в зеркале намеренно: `docs/m0-cli-drive-through.md` и
+`docs/mcp-sdk-2.3.0-recipe.md` — это записи наблюдений, а не спецификация
+(README, «Records, not specs»).
+
+Новый английский документ в `docs/` требует строки здесь. Строку добавляет
+карточка перевода, а не та, что написала английский текст.
