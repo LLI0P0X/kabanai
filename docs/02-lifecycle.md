@@ -37,14 +37,20 @@ review_queue ──► in_review ──► done
                     └── review fail ──► ready (review notes attached as comments)
 ```
 
-Rules:
+`done` has exactly one incoming arrow above. The `parent → done` note belongs to
+`split_card`, which is declared-not-built until M2 (06-tools), so at M1 **no move
+enters `done` from `refinement`**: a card that only needs research still walks
+through `review_queue` and `in_review` before it closes.
+
+### Rules
 
 - A card may be in **exactly one stage**. `blocked` and `needs_human` are
   flags, never stages — the card stays where it was.
 - Blocked is expressed by a `blocked_by` link to another card, not a flag.
   `next_task` and `list_cards(ready)` must exclude any card with an
   unresolved `blocked_by` link (link target not `done`). A link is a row, so
-  it has an un-doing: `unlink_card {card_key, blocked_by, reason}` deletes it
+  it has an un-doing: `unlink_card {card_key, type: blocked_by, to_card_key,
+  reason}` deletes it
   (06-tools) and touches no other table. That path is **M1** machinery, not a
   later extra — the `env` failure class writes such a link automatically
   (below), and a link nobody can remove parks a card forever. An agent may
@@ -68,9 +74,14 @@ Rules:
   recorded", because a rule demanding a merged branch would make a spike
   impossible to close. A `spike` card that *did* register a branch is held to
   the normal rule — the label exempts the branch, not the reporting.
+  **The exemption is the branch, never the review.** A `spike` enters
+  `review_queue` and `in_review` like every other card and reaches `done` only
+  from `in_review` (02-reviews): research nobody read is precisely the output
+  this board cannot reconstruct afterwards, so a label that skipped review would
+  buy convenience at the cost of the one gate that catches a wrong conclusion.
   At M1 the `merged` row is the agent's own report, and the board believes
   it: what M1 does **not** have is merge *authorization* — `request_merge` is
-  declared-not-built until M2 (06-declared), so no gate hands out a merge
+  declared-not-built until M2 (06-tools), so no gate hands out a merge
   contract. Physically merging is the agent's terminal git (07-mvp), and what
   stops a bad merge at M1 is the review rule above plus a human reviewer, not
   the board. M2 turns that trust into a grant and a wrapper-executed push.

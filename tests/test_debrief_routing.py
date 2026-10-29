@@ -1,4 +1,4 @@
-"""KBN-10: docs/02's failure-class routing, walked to the end for every class (docs/02:84-92).
+"""KBN-10: docs/02's failure-class routing, walked to the end for every class (docs/02-routing).
 
 The table is the board's escalation map: a class names where the card lands and what
 else the routing does. `too_hard` already has its own walk in tests/test_budget_caps.py,
@@ -42,7 +42,7 @@ from kabanai.modules.attempts.service import ROUTING_STAGE, history
 from kabanai.modules.cards.service import find_card, list_stage, payload, raw
 from kabanai.modules.projects.service import find_project, resolve
 
-#: docs/02:84-92's routing table, `failure_class` to stage, copied from the doc's rows.
+#: docs/02-routing's routing table, `failure_class` to stage, copied from the doc's rows.
 DOCS02_DESTINATION = {
     "spec_unclear": "refinement",
     "too_hard": "ready",
@@ -63,7 +63,7 @@ ACCESS_FLAG = {"needs_human": True}
 UNWALKED = tuple(name for name in DOCS02_DESTINATION if name != "too_hard")
 #: the label docs/02's `env` row and attempts/service's `INFRA_FIX_LABEL` agree on.
 INFRA_FIX = "infra-fix"
-#: docs/02:86's `spec_unclear` effect names the refiner as the reader, so the summary is
+#: docs/02-routing's `spec_unclear` effect names the refiner as the reader, so the summary is
 #: written as the sentence the next attempt would want, not as `f"summary for {cls}"`.
 SUMMARY = "the card names a stage the board never routes to"
 SUGGESTION = "name the stage the refiner should shape it into"

@@ -74,7 +74,7 @@ then passes and merges it; a deliberately too-hard card escalates to
 
 React board (TS, TanStack Query) + card detail + agent pages, SSE feed,
 human claim / flag / split actions, needs-human overlay, **branch-staleness
-badges** and the **mark-merged (branch + sha)** form (07-merge), translation
+badges** and the **mark-merged (branch + sha)** form (07-merging), translation
 badges (display only — `translation.mode=off` still fine).
 
 **Done when:** all escalation handling for M2 scenarios is possible in the

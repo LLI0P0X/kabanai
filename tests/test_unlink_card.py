@@ -1,6 +1,6 @@
 """KBN-10: a link is a row, so undoing one is a delete — and nothing else (docs/02, docs/03).
 
-docs/03:286-288 and docs/02:47 name the same contract twice each: the un-doing is "a
+docs/03-notes and docs/02-rules name the same contract twice each: the un-doing is "a
 delete through the cards service (`unlink_card`, 06-tools) that writes a `card.unlinked`
 event", it "touches no other table", and "an agent may remove a `blocked_by` link it
 created; removing one created by anyone else is a human act". So this file walks that
@@ -25,14 +25,16 @@ What the read-back proves, in the docs' own words:
   column, so the service reads the `card.linked` row's actor and the refusal names that
   author **by name** — docs/06's rule against "a fact the caller cannot act on" — while an
   L1 agent whose token reaches the same project still cannot remove it, and a human may;
-* an undo of a link the board does not carry answers `ILLEGAL_MOVE` with the types this
-  card actually records rather than success (a silent success would be a lie the next
-  query could not undo); and a `type` outside docs/06's signature is refused before the
-  row is even looked for, naming the one type the signature carries — docs/06:51 and
-  docs/02:47 both type the argument `blocked_by`, while `parent`, `relates` and
+* an undo of a link the board does not carry answers `ILLEGAL_MOVE` with every link this
+  card really records, each named by the other card's **key** rather than by its id —
+  docs/06-tools' shape, because the caller's mistake is a wrong `to_card_key` and only a
+  key is something it can correct — never with success (a silent success would be a lie
+  the next query could not undo); and a `type` outside docs/06's signature is refused before the
+  row is even looked for, naming the one type the signature carries — docs/06-tools and
+  docs/02-rules both type the argument `blocked_by`, while `parent`, `relates` and
   `split_from` rows come from `split_card`/`create_subtask`, which docs/10 puts at M2,
   so an undo over those rows is machinery this milestone never asked for;
-* the four graph rules answer `CONFLICT` **while the link is written** (docs/06:127:
+* the four graph rules answer `CONFLICT` **while the link is written** (docs/06-conventions:
   "a graph that lets those in has no legal move left on the cards inside it") — self-link,
   duplicate, cross-project pair, `blocked_by` cycle — each with details the caller can act
   on, each writing nothing at all.
@@ -230,7 +232,7 @@ def test_the_undo_removes_the_row_the_door_itself_wrote(played, call) -> None:
 
 
 def test_an_agent_cannot_remove_a_link_it_did_not_write(played, call) -> None:
-    """docs/02:47 and docs/06's level row: "a link the bearer itself created"; human for any.
+    """docs/02-rules and docs/06's level row: "a link the bearer itself created"; human for any.
 
     The human wrote the link; the agent holds a token that reaches the same project and
     still cannot remove it. `card_links` has no creator column, so authorship is read from
@@ -263,13 +265,15 @@ def test_an_undo_of_a_link_the_board_does_not_carry_is_refused(played, call) -> 
     """No silent success for an undo of nothing, and no default type either.
 
     The two guards are told apart by what they answer with: the missing row names
-    `recorded_from_this_card`, the signature names `legal` and nothing else. docs/06:51
-    and docs/02:47 both type the argument `blocked_by`, so `parent` — a row `split_card`
+    `recorded_from_this_card` **while the card carries links to name**, the signature names
+    `legal` and nothing else. docs/06-tools
+    and docs/02-rules both type the argument `blocked_by`, so `parent` — a row `split_card`
     writes at M2 (docs/10) — is refused at the signature before the row is looked for.
     """
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
     _blocker(call, "the blocker")
+    _blocker(call, "the blocker the caller asked about instead")
     assert asyncio.run(_blockers("KBN-1")) == [], "the walk wrote no link"
 
     answer = _call(tokens["kaban"], "unlink_card", UNLINK_CALL)
@@ -277,6 +281,32 @@ def test_an_undo_of_a_link_the_board_does_not_carry_is_refused(played, call) -> 
     assert answer["error"]["details"] == {
         "recorded_from_this_card": []
     }, "the refusal says what this card actually carries"
+    assert asyncio.run(_audit_rows("KBN-1", "card.unlinked")) == [], "the refusal audited itself"
+
+    # The empty list above cannot tell "this card records nothing" from "the refusal looked
+    # at nothing", so the same question is asked again once the card really does carry a
+    # link — and asked about a *different* card. docs/06-tools names this shape on purpose:
+    # a wrong `to_card_key` is the caller's own mistake to fix, so the answer has to be in
+    # the vocabulary the caller used (`to_card_key`, not an id) and must name a card the
+    # caller did not ask about, which no implementation reading the wrong side of the link
+    # can produce.
+    _write_link(call, tokens["kaban"], "KBN-1", "KBN-2")
+    wrong_target = _call(
+        tokens["kaban"], "unlink_card", dict(UNLINK_CALL, to_card_key="KBN-3")
+    )
+    assert wrong_target["error"]["code"] == "ILLEGAL_MOVE", (
+        "an undo of a link nobody recorded answered success"
+    )
+    assert "KBN-3" in wrong_target["error"]["message"], (
+        f"the refusal did not name the card it was asked about: {wrong_target['error']}"
+    )
+    assert wrong_target["error"]["details"] == {
+        "recorded_from_this_card": [{"to_card_key": "KBN-2", "type": "blocked_by"}]
+    }, (
+        "the refusal did not name, in the caller's own vocabulary, the link this card does"
+        " carry — so the caller cannot fix a wrong `to_card_key` from the answer"
+    )
+    assert asyncio.run(_blockers("KBN-1")) == ["KBN-2"], "the refused undo deleted the real link"
     assert asyncio.run(_audit_rows("KBN-1", "card.unlinked")) == [], "the refusal audited itself"
 
     wrong = _call(tokens["kaban"], "unlink_card", dict(UNLINK_CALL, type="blocks"))
@@ -301,7 +331,7 @@ def test_an_undo_of_a_link_the_board_does_not_carry_is_refused(played, call) -> 
 
 
 def test_the_graph_rules_are_refused_while_the_link_is_written(played, call) -> None:
-    """docs/06:127, checked before the row lands: four refusals, one code, no writes.
+    """docs/06-conventions, checked before the row lands: four refusals, one code, no writes.
 
     A graph that lets a self-link, a duplicate, a cross-project pair or a `blocked_by`
     cycle in "has no legal move left on the cards inside it", so the rule is a refusal

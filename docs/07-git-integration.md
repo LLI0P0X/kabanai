@@ -66,7 +66,7 @@ required.
 
 One thing is **not** true at M1, and it is worth saying out loud: there is no
 merge *grant* to wait for. `request_merge` is installed on the MCP door and
-answers `NOT_IMPLEMENTED` until the merge machinery is built (06-declared), so
+answers `NOT_IMPLEMENTED` until the merge machinery is built (06-tools), so
 the sentence "the agent merges after a grant" describes M2, not now. At M1 an
 agent with git credentials on its own host can merge a branch the board never
 authorized, and the board will hear about it only as a reported `merged`

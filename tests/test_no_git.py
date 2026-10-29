@@ -1,7 +1,8 @@
 """The shipped server runs no git, no subprocess and no model (task.md §1).
 
 Branch state arrives only as a report the actor typed, and lands in `card_branches`
-(docs/07, docs/09-gitops). Probing a repository for truth would be a defect, so the
+(docs/07, docs/09-external-work-services). Probing a repository for truth would be a
+defect, so the
 rule is enforced twice: pyproject keeps the ruff `S` family out of the lint set with
 a comment saying why, and this test reads the shipped package to prove the claim.
 """

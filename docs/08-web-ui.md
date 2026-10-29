@@ -29,10 +29,11 @@ automation needs a human to see.
   (event feed for the card), **Config** (priority, min_level, domain,
   labels — owner/maintainer can edit; agents' edits are shown as events too).
 - Actions: claim (human lease), flag/unflag needs_human, lower min_level
-  (resets budget — auditable), split into subtasks (opens a small editor
+  (auditable; it does **not** reset the attempt-budget window, 02-attempt-budget),
+  split into subtasks (opens a small editor
   that calls `create_subtask`), **mark merged** (branch + head sha form: the
   human-side writer for `report_branch_state`, covers merges done by hand in
-  plain git, 07-merge), request translation refresh.
+  plain git, 07-merging), request translation refresh.
 
 ### Agents
 - Registry: status (`idle|working|paused|offline`), level per project,
@@ -76,7 +77,8 @@ tail is **not** streamed through the board (transcripts are files —
 Session cookie + login will use `humans.auth_hash`; until the UI exists the
 single human actor is provisioned via CLI (`kabanai human add`) and the UI
 runs behind it without login — a single-user deployment is a first-class
-supported mode. API/MCP auth is always token-based (03-api_tokens).
+supported mode. API/MCP auth is always token-based (03-ddl defines the
+`api_tokens` table; 03-notes names the `jobs:*` scope vocabulary).
 
 ### Future (not MVP): approval inbox
 

@@ -1,4 +1,4 @@
-"""Rules for the branch <-> card ledger (docs/07-git, docs/09-gitops).
+"""Rules for the branch <-> card ledger (docs/07-git, docs/09-external-work-services).
 
 The server never clones, never runs git and never holds git-host credentials: a
 branch becomes `pushed`, `merged` or `abandoned` here only because an actor

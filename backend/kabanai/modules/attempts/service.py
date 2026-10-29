@@ -132,13 +132,19 @@ async def lease_of(conn, *, project_id: str, actor_id: str) -> AttemptRow | None
     return None
 
 
-async def _live_leases(conn, *, actor_id: str) -> tuple[int, int]:
-    """(live leases the actor holds, that actor's effective cap).
+async def _live_leases(conn, *, actor_id: str) -> tuple[int, int | None]:
+    """(live leases the actor holds, that actor's effective cap; `None` is no cap).
 
     docs/05-pickup puts the cap in the filter list ("fewer live leases than its
     effective `max_concurrent_attempts`"); the two callers cut that same fact
     differently — `claim_task` named a card and gets `BUDGET`, `next_task` names
     none and answers `NO_TASK`. The pair lives here so they cannot drift.
+
+    The cap is `None` for an actor that is not an agent: `worker.max_concurrent_attempts`
+    is the number a **runner** obeys (docs/09-config), and one session per attempt is
+    the rule it encodes, so it has nothing to say about a human holding several cards.
+    Both callers treat `None` as "no question to ask", and neither may turn it into a
+    number: an invented cap would refuse a human for a limit no doc names.
     """
 
     return await live_count(conn, actor_id=actor_id), await max_concurrent_of(
@@ -225,7 +231,8 @@ async def claim(conn, *, card_ref: str, actor_id: str) -> tuple[CardRow, Attempt
                 legal=allowed,
             )
         held_leases, lease_cap = await _live_leases(conn, actor_id=actor_id)
-        require_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
+        if lease_cap is not None:
+            require_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
         expires_at, _window = await _ttl(conn, project_id=card.project_id, actor_id=actor_id)
         attempt = await insert_attempt(
             conn,
@@ -710,13 +717,14 @@ async def next_task(
             f"the requested domains {sorted(domains)} are outside the actor's {sorted(held)}",
             details={"project": project.name, "level": level, "requested": sorted(domains)},
         )
-    # Capacity filters the offer rather than refusing it (docs/05-pickup): the actor
-    # at its cap sees an empty queue, and so answers the same `NO_TASK` an empty
-    # queue answers — the refusal below, not `BUDGET`.
+    # Capacity filters the offer rather than refusing it (docs/05-pickup): an agent at its
+    # cap sees an empty queue, and so answers the same `NO_TASK` an empty queue answers —
+    # the refusal below, not `BUDGET`. A human has no worker-side cap (`lease_cap is None`),
+    # so the filter never runs for them and the queue stays the queue.
     held_leases, lease_cap = await _live_leases(conn, actor_id=actor_id)
     rows = (
         await pickable(conn, project_id=project.id, level=level, domains=allowed or None)
-        if has_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
+        if lease_cap is None or has_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
         else []
     )
     if not rows:

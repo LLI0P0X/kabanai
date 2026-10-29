@@ -162,6 +162,28 @@ async def links_of(conn, *, card_id: str, type: str | None = None) -> list[LinkR
     return [LinkRow(**hit._asdict()) for hit in await conn.execute(stmt)]
 
 
+async def link_targets(conn, *, card_id: str) -> list[tuple[str, str]]:
+    """Every link this card carries, as the other card's **key** and the link type.
+
+    `card_links` stores ids (docs/03), while the caller of `unlink_card` speaks keys: a
+    refusal that lists the types of links pointing at the very card the caller was just
+    told it has no link to says nothing the caller can act on. So this reads the fact back
+    in the vocabulary it was asked in — the docs/06 `unlink_card` row promises "the refusal
+    names the links it **does** record", and a key is the only form of that promise a
+    caller can use to fix a wrong `to_card_key`. Ordered by key then type: a refusal body
+    that shuffles between runs is one a test cannot pin and an agent cannot diff.
+    """
+
+    stmt = (
+        select(CARDS.c.key, CARD_LINKS.c.type)
+        .select_from(CARD_LINKS)
+        .join(CARDS, CARDS.c.id == CARD_LINKS.c.to_card)
+        .where(CARD_LINKS.c.from_card == card_id)
+        .order_by(CARDS.c.key, CARD_LINKS.c.type)
+    )
+    return [(hit[0], hit[1]) for hit in await conn.execute(stmt)]
+
+
 async def linked_from(conn, *, card_id: str, type: str) -> list[str]:
     """Reverse links — the `idx_links_to` query (docs/03)."""
 

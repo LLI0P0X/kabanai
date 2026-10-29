@@ -11,6 +11,15 @@ so the second half of this file drives a card through the renderer and asks the
 same card what the fields behind it say. The caps are settings keys, so the
 tests move them (`KABANAI_LIMITS__CARD_PAYLOAD_TOKENS` and friends) instead of
 feeding a number a service could have invented.
+
+The last group is the same mechanism pointed at an **actor** instead of at a piece of
+text: `actor.live_leases` against the effective `worker.max_concurrent_attempts`
+(docs/05-pickup, docs/09-config). It refuses differently from a payload cap,
+because the two callers ask differently — a pick named no card, so capacity empties
+its queue and the answer is the plain `NO_TASK` an empty queue gets; a claim named
+one, so the answer is `BUDGET` with the four numbers. And the cap is asked of agents
+only: a human is not a runner (docs/09 says so outright), so the question never
+arises for one, and that half is proven on a board that is capped.
 """
 
 import asyncio
@@ -20,7 +29,7 @@ import types
 
 import pytest
 from kabanai.cli import main
-from kabanai.core.config import ProjectSettings
+from kabanai.core.config import ProjectSettings, resolve_system_settings
 from kabanai.core.db import readonly, transaction
 from kabanai.core.errors import BUDGET, Rejected
 from kabanai.core.limits import (
@@ -33,7 +42,8 @@ from kabanai.core.limits import (
     require_words,
 )
 from kabanai.modules.actors.service import actor as actor_of
-from kabanai.modules.cards.service import payload, update
+from kabanai.modules.attempts.repo import live_for
+from kabanai.modules.cards.service import link, payload, raw, unlink, update
 
 CAPS = ProjectSettings()  # the defaults every board starts from
 
@@ -77,6 +87,45 @@ async def _edited(card_ref: str, actor_ref: str, fields: dict) -> None:
             actor_id=(await actor_of(conn, actor_ref)).id,
             fields=fields,
         )
+
+
+# The two verbs that ask a caller for a `reason` (docs/06: `move_stage`, `unlink_card`).
+# `unlink_card` has no CLI verb — the CLI's `branch` group is about branch reports, and
+# blocker links arrive and leave through MCP and REST — so the undo is driven at the
+# service door, the way `update` is driven above.
+
+async def _link_blockers() -> None:
+    """One `blocked_by` link the undo below will be asked to explain."""
+
+    async with transaction() as conn:
+        await link(
+            conn,
+            from_ref="KBN-1",
+            to_ref="KBN-2",
+            type="blocked_by",
+            actor_id=(await actor_of(conn, "llipox")).id,
+        )
+
+
+async def _undo(reason: str | None) -> None:
+    """`unlink_card`, with the reason the caller states."""
+
+    async with transaction() as conn:
+        await unlink(
+            conn,
+            from_ref="KBN-1",
+            to_ref="KBN-2",
+            type="blocked_by",
+            actor_id=(await actor_of(conn, "llipox")).id,
+            reason=reason,
+        )
+
+
+async def _links(card_ref: str) -> list[dict]:
+    """The links the card records, through docs/06's exact view of it."""
+
+    async with readonly() as conn:
+        return list((await raw(conn, card_ref=card_ref))["links"])
 
 
 def test_a_violation_quotes_both_numbers() -> None:
@@ -350,3 +399,224 @@ def test_the_debrief_summary_cap_refuses_before_anything_lands(
     assert code == 0 and body.get("attempt") == attempt, "the refusal left the lease live"
     code, _, err = call(_debrief(attempt, "one two"))
     assert code == 0, "the same attempt accepts a summary inside the cap"
+
+
+def test_the_reason_a_caller_states_is_capped_whole_not_trimmed(
+    board,
+    call,
+    refusal_code,
+) -> None:
+    """docs/06: the `reason` a caller states is prose like any other, so it has a cap.
+
+    Two halves are under test. The width is a rule, not a number this file invented:
+    docs/09 calls `limits.reason_chars` the widest prose cap on the board, because its
+    job is to stop a runaway dump reaching the feed and not to shorten an explanation —
+    a cap that cut a real debrief-sized reason would teach callers to write nothing at
+    all. And the refusal is a refusal: the measured length and the cap come back, the
+    move leaves the stage where it was, and the undo leaves the link it refused to
+    explain. Neither verb keeps half a reason.
+    """
+
+    cap = CAPS.limits.reason_chars
+    assert cap > CAPS.limits.title_chars, (
+        "the reason is the board's widest prose cap by design (docs/09): a cap below the"
+        " title's would teach a caller to state no reason at all"
+    )
+
+    assert call(["project", "add", "kaban", "--prefix", "KBN", "--owner", "llipox"])[0] == 0
+    assert call(_add_card("a card whose move asks for a runaway reason"))[0] == 0
+    assert call(_add_card("the card that blocks it"))[0] == 0
+    over, at_cap = "x" * (cap + 1), "y" * cap
+
+    # `move_stage`: the stage machine runs, the cap refuses, one transaction rolls back.
+    code, _body, err = call(
+        ["card", "move", "KBN-1", "--to", "refinement", "--actor", "llipox", "--reason", over]
+    )
+    assert code == 1, "an over-cap reason was accepted whole, or trimmed to fit"
+    assert refusal_code(err) == "BUDGET"
+    assert json.loads(err)["error"]["details"] == {
+        "subject": "card.reason",
+        "unit": "chars",
+        "cap": cap,
+        "measured": cap + 1,
+    }
+    assert call(["card", "show", "KBN-1"])[1]["stage"] == "backlog", (
+        "the move whose reason was over the cap moved the card anyway"
+    )
+
+    # Exactly at the cap is not over the cap: the wide cap is the point of the setting.
+    code, _body, err = call(
+        ["card", "move", "KBN-1", "--to", "refinement", "--actor", "llipox", "--reason", at_cap]
+    )
+    assert code == 0, f"a reason exactly at the cap is a legal explanation: {err}"
+
+    # `unlink_card`: the same subject, the same cap, the other verb that asks for one.
+    asyncio.run(_link_blockers())
+    assert len(asyncio.run(_links("KBN-1"))) == 1, "the setup link did not land"
+    with pytest.raises(Rejected) as failure:
+        asyncio.run(_undo(over))
+    assert failure.value.data.code is BUDGET
+    assert failure.value.data.details == {
+        "subject": "card.reason",
+        "unit": "chars",
+        "cap": cap,
+        "measured": cap + 1,
+    }
+    assert len(asyncio.run(_links("KBN-1"))) == 1, (
+        "the refused undo deleted the link it only refused to explain"
+    )
+    asyncio.run(_undo(at_cap))
+    assert asyncio.run(_links("KBN-1")) == [], "the undo whose reason fit the cap was refused too"
+
+
+# The capacity cap (docs/05-pickup): the same `BUDGET` machinery, measuring live leases
+# held by one actor against the `worker.max_concurrent_attempts` that actor resolves to.
+
+#: The cap the first of the two tests below runs at. The shipped default is 1
+#: (docs/09-config), and this moves it to two rather than testing at the default: a
+#: service that hard-coded "one card at a time" would pass a test that only ever asked
+#: for one, and it would report a cap its caller could not reproduce from the settings.
+LEASE_CAP = 2
+
+#: The cap the second test runs at, and how many leases a **human** is then allowed to
+#: hold over it. The numbers are the test's choice; the rule under test is that the cap
+#: never reaches the human and always reaches the agent on the same board.
+AGENT_ONE = 1
+HUMAN_LEASES = 3
+
+
+def _to_ready(call, key: str) -> None:
+    """The two moves that make one card claimable (docs/02's first two edges)."""
+
+    for stage in ("refinement", "ready"):
+        code, _body, err = call(
+            ["card", "move", key, "--to", stage, "--actor", "llipox", "--reason", "walk"]
+        )
+        assert code == 0, f"the board refused the walk to {stage}: {err}"
+
+
+async def _held(actor_ref: str) -> list[str]:
+    """The live leases the capacity rule counts, read off the rows it counts."""
+
+    async with readonly() as conn:
+        who = await actor_of(conn, actor_ref)
+        return [row.card_id for row in await live_for(conn, actor_id=who.id)]
+
+
+def test_an_agent_at_its_lease_cap_is_offered_nothing_and_a_named_claim_refuses(
+    board,
+    call,
+    refusal_code,
+    monkeypatch,
+) -> None:
+    """docs/05-pickup puts capacity in the **filter**; docs/06 gives a named claim `BUDGET`.
+
+    Both halves are walked in the order the board hands out work, because the two
+    answers are not interchangeable and a test that asked only the second one would let
+    a service that refuses on capacity instead of filtering pass. `measured == cap` is
+    the exclusive question (docs/05 asks for **fewer** live leases than the cap), so a
+    cap of two holds two leases and refuses the third — and the card it refused is still
+    `ready` with no attempt row, so the refusal refused and did not half-claim.
+    """
+
+    monkeypatch.setenv("KABANAI_WORKER__MAX_CONCURRENT_ATTEMPTS", str(LEASE_CAP))
+    assert resolve_system_settings().worker.max_concurrent_attempts == LEASE_CAP, (
+        "the setting these tests moved is not the setting the service reads"
+    )
+    assert call(["project", "add", "kaban", "--prefix", "KBN", "--owner", "llipox"])[0] == 0
+    assert call(["agent", "add", "runner", "--project", "kaban", "--level", "2"])[0] == 0
+    for _round in range(LEASE_CAP + 2):
+        code, body, err = call(_add_card("a card inside the capacity walk"))
+        assert code == 0, f"the board refused a card: {err}"
+        _to_ready(call, str(body["key"]))
+
+    offered = []
+    for _round in range(LEASE_CAP):
+        code, body, err = call(["card", "next", "--project", "kaban", "--actor", "runner"])
+        assert code == 0, f"the board stopped offering inside its own cap: {err}"
+        offered.append(str(body["key"]))
+    assert len(set(offered)) == LEASE_CAP, f"the cap handed out the same card twice: {offered}"
+    leases = asyncio.run(_held("runner"))
+    assert len(leases) == LEASE_CAP, (
+        f"the board holds {leases} live leases for the {LEASE_CAP} picks it answered"
+    )
+
+    # Past the cap, a pick: the queue is not dry, the offer is (docs/05-pickup), so the
+    # answer is the same `NO_TASK` an empty queue gets — there is no card to refuse.
+    spare = f"KBN-{LEASE_CAP + 1}"
+    code, _body, err = call(["card", "next", "--project", "kaban", "--actor", "runner"])
+    assert code == 1, "an agent at its cap was handed a card anyway"
+    assert refusal_code(err) == "NO_TASK", (
+        f"the capped pick answered {refusal_code(err)!r}; capacity filters the offer, and a "
+        "pick that named no card has nothing to refuse with numbers"
+    )
+    assert call(["card", "show", spare])[1]["stage"] == "ready", (
+        "the offer came back empty because the queue had run dry, not because of the cap"
+    )
+
+    # Past the cap, a **named** claim: same capacity, now a refusal the caller can read.
+    code, _body, err = call(["attempt", "claim", spare, "--actor", "runner"])
+    assert code == 1, "a claim past the cap was accepted"
+    assert refusal_code(err) == "BUDGET", "the named claim answered something with no numbers"
+    assert json.loads(err)["error"]["details"] == {
+        "subject": "actor.live_leases",
+        "unit": "count",
+        "cap": LEASE_CAP,
+        "measured": LEASE_CAP,
+    }, "measured is the leases held, not the leases wanted"
+    assert call(["card", "show", spare])[1]["stage"] == "ready", "the refusal claimed the card"
+    assert call(["attempt", "history", "--card", spare])[1] == [], (
+        "the refusal wrote an attempt row for the card it refused"
+    )
+    assert len(asyncio.run(_held("runner"))) == LEASE_CAP, (
+        "the board holds leases the refusal never admitted to counting"
+    )
+
+
+def test_the_lease_cap_never_asks_a_human_and_still_asks_an_agent(
+    board,
+    call,
+    refusal_code,
+    monkeypatch,
+) -> None:
+    """docs/09-config: the cap belongs to agents, so `None` for a human is not a number.
+
+    The board is held at one concurrent attempt, and a human walks past it three times —
+    the escalation layer the humans are is expected to hold several cards at once, and a
+    default invented for them would refuse a person for a limit no doc names. The agent on
+    the **same** board is then capped at one, which is what keeps the first half from being
+    read as "this board has no cap right now": the capacity is live, it just belongs to the
+    agent, and one actor's exempt leases do not consume the other's room.
+    """
+
+    monkeypatch.setenv("KABANAI_WORKER__MAX_CONCURRENT_ATTEMPTS", str(AGENT_ONE))
+    assert resolve_system_settings().worker.max_concurrent_attempts == AGENT_ONE
+    assert call(["project", "add", "kaban", "--prefix", "KBN", "--owner", "llipox"])[0] == 0
+    assert call(["agent", "add", "runner", "--project", "kaban", "--level", "2"])[0] == 0
+    for _round in range(HUMAN_LEASES + 2):
+        code, body, err = call(_add_card("a card the human can hold"))
+        assert code == 0, f"the board refused a card: {err}"
+        _to_ready(call, str(body["key"]))
+
+    for _round in range(HUMAN_LEASES):
+        code, _body, err = call(["card", "next", "--project", "kaban", "--actor", "llipox"])
+        assert code == 0, (
+            f"the board asked the capacity question of a human: {err}"
+        )
+    assert len(asyncio.run(_held("llipox"))) == HUMAN_LEASES, (
+        "the human's leases over the cap did not land, so the assert above proves nothing"
+    )
+
+    # The same board, an agent: one lease, and the next pick is refused by capacity while
+    # a `ready` card is still sitting on the queue.
+    code, _body, err = call(["card", "next", "--project", "kaban", "--actor", "runner"])
+    assert code == 0, f"the agent was refused before it held anything: {err}"
+    assert len(asyncio.run(_held("runner"))) == AGENT_ONE, "the agent's first lease is not live"
+    code, _body, err = call(["card", "next", "--project", "kaban", "--actor", "runner"])
+    assert code == 1, "the agent took a second lease over its cap"
+    assert refusal_code(err) == "NO_TASK", (
+        f"the capped pick answered {refusal_code(err)!r} on a board a human had just "
+        "walked past its cap on"
+    )
+    queue = call(["card", "list", "--project", "kaban", "--stage", "ready"])[1]
+    assert queue, "the agent's cap was proven against a queue that was already empty"

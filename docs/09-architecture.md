@@ -18,8 +18,11 @@
   in dev, Vite proxies API/MCP/SSE to the backend. Single deploy artifact:
   one container image (backend + built frontend); workers run on any host
   with python + git + claude CLI.
-- **DB: SQLite (WAL)** as before. Async SQLAlchemy keeps SQL portable;
-  Postgres is a migration when a service split demands it, not a rewrite.
+- **DB: SQLite (WAL) is what the board runs on today; PostgreSQL is the
+  deployment store.** Async SQLAlchemy keeps SQL portable, so the port is a
+  migration and not a rewrite; the port itself is a 10-candidates item, which
+  is why nothing in the code may lean on a SQLite default while the board is
+  still on one (09-server-internals).
 
 ## Modular monolith — the microservice path
 
@@ -94,6 +97,7 @@ against the closed model.
 | `limits.debriefs_in_payload` | 3 | how many past attempts inline |
 | `limits.description_words` | 400 | card description cap |
 | `limits.title_chars` | 80 | title cap |
+| `limits.reason_chars` | 2000 | cap on the `reason` prose a caller states (`move_stage`, `unlink_card`) — deliberately generous: the cap stops a runaway dump reaching the feed, it does not shorten a real explanation (06-conventions) |
 | `lease.agent_ttl_min` | 45 | agent lease TTL |
 | `lease.human_ttl_days` | 7 | human lease TTL |
 | `lease.stale_factor` | 3 | attempt older than N×TTL → flag |
@@ -112,7 +116,7 @@ against the closed model.
 | `stage.backlog / refinement / ready / in_progress / review_queue / in_review / done` | 1 / 2 / 1 / 1 / 1 / 2 / 2 | default minimum level to **enter** each stage — the last column of the 02-stages table, so the state machine reads its thresholds here instead of carrying them; a move under them answers `LEVEL_REQUIRED` |
 | `guidance.infra_fix_title` | `Infra fix: environment is blocking work` | title the server gives the `infra-fix` card the `env` class creates (02-routing) |
 | `guidance.timeout_debrief` | `Lease expired with no heartbeat; no debrief was filed.` | the `summary` of the auto `timeout` debrief — written onto the attempt row, not only into the event (04-debrief) |
-| `guidance.subtask_sizing` | empty | sizing text for refinement prompts; empty until 10-open-question-1 is calibrated. It is a setting precisely so that no service holds a literal prompt string |
+| `guidance.subtask_sizing` | empty | sizing text for refinement prompts; empty until the first item of 10-open is calibrated. It is a setting precisely so that no service holds a literal prompt string |
 
 Server-scoped constants, same mechanism: `housekeeping.tick_s` (30) — the
 lease-housekeeping tick, which must exist in the runner-less MVP, and whose
@@ -122,6 +126,15 @@ so a lease-expiry test can watch one sweep without waiting for a tick);
 the MCP door answers and the audience a bearer is presented to, read once when a
 door is built, because a mount path and an audience are structural, not per-call
 values (06-mcp-api names the route);
+`database.busy_timeout_ms` (5000) — how long the driver waits for the store's
+write lock before the service stops waiting. It is a setting because the wait is
+an operational choice, not a driver default nobody named: one writer at a time is
+normal in this design (the CLI and a server process touch the same file, and two
+claimants racing for one card is a tested scenario, 05-leases), so the number has
+to be big enough that a real handoff *waits* instead of erroring, and small
+enough that a wedged writer surfaces as a refusal inside one tool call rather
+than a hung session. Expired, it answers `BUSY` (06-conventions) carrying the
+timeout that ran out;
 `core.limits.FALLBACK_CHARS_PER_TOKEN` (4) — the divisor of the model-free
 count used when a project configures no tokenizer: `ceil(chars / 4)`, a width
 guard. It rounds the **division** up, not the token count, so it is not an
@@ -132,14 +145,21 @@ module constant, and which module matters here: the composition root
 fact about how a transport is assembled, not about what a service will allow. The
 refusal body is the contract; the status is only its envelope (06-mcp-api).
 
-Worker-side constants (they only matter once the wrapper exists, M2):
-`worker.idle_backoff_s` (300), `worker.heartbeat_min` (10),
-`worker.max_concurrent_attempts` (1 — the default that a runner's own
-`max_concurrent_attempts` overrides, 05-config; the effective per-agent
-value is snapshotted into `agents.config` and is what the pickup filter
-reads).
+Worker-side constants. `worker.idle_backoff_s` (300) and
+`worker.heartbeat_min` (10) belong to the wrapper and only matter once it
+exists (M2). `worker.max_concurrent_attempts` (1 — the default that a
+runner's own `max_concurrent_attempts` overrides, 05-config) is read
+**now**, by the board itself: the pickup filter hides cards from an actor
+that already holds its cap of live leases, and a claim that named a card
+past the cap answers `BUDGET` (05-pickup). The cap belongs to **agents**;
+a human is not a runner, so the question is not asked for one at all —
+inventing a default there would refuse a person for a limit no doc names.
+The per-agent override is the `agents.config` column the filter reads; the
+control plane that **writes** that snapshot arrives at M2, so until then
+the system default is the effective cap of every agent.
 
-Enforcement points:
+### Enforcement points
+
 - **Server-side rejection, never silent truncation** — on either side of the
   same width. Over-cap text → `BUDGET` error (06) with the measured count and
   the cap; and a card whose *rendered* payload is over `limits.card_payload_tokens`
@@ -150,6 +170,13 @@ Enforcement points:
   predate a lowered cap or came from another writer, and it surfaces them as a
   named refusal rather than quietly handing the agent a shortened card. Either
   way the model must compress and resend.
+- **A refusal of the *store* is refused like a refusal of the board.** When the
+  driver will not hand over its write lock within `database.busy_timeout_ms`,
+  `core.db` translates the driver error into `BUSY` (06-conventions) carrying the
+  timeout that expired — no traceback reaches a caller, and nothing is retried on
+  the service's own behalf, because a second writer holding the lock is board
+  state this service has not read. The status stays `REFUSAL_STATUS` (403): a
+  per-code status map would be a second contract the docs do not name.
 - Token counting: exact tokenizer of the executing model when available
   (`KABANAI_TOKENIZER` → `core.limits.TOKENIZER_MODULE_ENV`), else
   `ceil(chars / FALLBACK_CHARS_PER_TOKEN)` — documented helpers in `core.limits`,
@@ -170,14 +197,53 @@ Enforcement points:
   `updated_at` bump; the event row doubles as the SSE outbox.
 - Lease housekeeping: asyncio task (tick `housekeeping.tick_s`, 30 s)
   expires dead leases and applies timeout routing. No external cron in the
-  server.
+  server. A sweep the **store** refuses costs that tick, not the house: the
+  task survives a `BUSY` (06-conventions) and its retry is the next tick,
+  because a background task has no caller to run the "same call again" that
+  code prescribes. The next tick is a **fresh sweep**, not a retry hidden
+  inside one call, so the rule above still holds for every caller that does
+  have one. What a missed sweep costs is visible on the board: the dead lease
+  stays live, so its card stays held and unclaimable until a later tick gets
+  the lock. Every other refusal ends the task rather than being swallowed:
+  a house that looped quietly on a condition nobody named would hide the one
+  fact an operator could act on.
 - **One MCP door per server instance.** The door (server object + tool registry +
   its one ASGI app) is built when the app is built, never shared module-level: the
   SDK's session-manager `run()` is one-shot per instance (*verified*), so a second
-  server over the same door dies. The parent app mounts the door at `/` (the door
-  answers the whole configured `serving.mcp_path`) and the parent's lifespan must
-  enter the door's `run()` — Starlette does not run a mounted sub-app's lifespan
-  (*verified*).
+  server over the same door dies. The door answers the whole configured
+  `serving.mcp_path` inside its own ASGI app — the SDK registers a route at that
+  path, plus the `/.well-known/oauth-protected-resource…` companion the
+  authorization spec puts next to it — and the parent reaches it through **a route
+  of its own** in the app's route list, never through a mount. That route answers
+  **only those declared paths**, on exactly. Both halves are load-bearing:
+  * `Mount(serving.mcp_path, door.app)` does not work. A `Mount` compiles
+    `path + "/{path:path}"` (*verified*), so a `POST` on the exact configured path
+    never reaches the child, and the child is then handed an empty remainder while
+    its own route still expects the full path: `POST /mcp` answers `307`, the
+    retried `POST /mcp/` answers `404`, and the SDK client reports
+    `MCPError(-32601, 'Not Found')`. A mount works only when its prefix is a
+    strict parent of the path the child declared, and for a single-segment `/mcp`
+    that parent is `/`.
+  * a catch-all at `/` is what the door used to be, and it is wrong twice over. It
+    swallows any later route that Starlette has not already answered — the M3
+    static mount first. And because a `Mount` answers before the Router ever sees
+    the scope, it also reshapes the parent's **own** refusals: a `POST` to a path
+    the app has under `GET` stops being the `405` about the route it really has and
+    becomes a `404` about a route it does not, and a missing trailing slash stops
+    being a `307` (*verified on the pinned versions).
+  So the door is appended to the app's route list as a route that matches its
+  declared paths exactly — no sub-paths, which is what makes "the door answers
+  `serving.mcp_path` and nothing else" literally true rather than true only for the
+  paths someone thought to test — and reports no match for anything else. The
+  Router then keeps walking its own routes and keeps its own behaviour: partial
+  match means `405`, `redirect_slashes` means `307`, and its not-found is the single
+  answer the parent gives, which is also the seam the M3 static mount replaces
+  (Stack above). Being a route is also what keeps the door's session manager
+  entered **exactly once**: a Router answers a `lifespan` scope through its own
+  `lifespan` callable and never hands one to a route, and Starlette does not run a
+  mounted sub-app's lifespan (*verified), so the parent's lifespan is the only
+  place the one-shot `run()` starts — the invariant above, held by the framework
+  rather than by a branch that could never run.
 - The door's bearer is `authenticate` itself: `mcp/verifier.py` translates only the
   shape ("usable / not usable" → `401 invalid_token`), it does not re-implement a
   check (06-mcp-api: one service layer, `SCOPE_DENIED` stays a body, not a 401).
@@ -186,7 +252,21 @@ Enforcement points:
   03 DDL shapes only the migration's own connection: it has to be issued where
   the server opens connections (`core.db`, write and read alike), or every FK
   in the schema is decoration. `journal_mode = WAL` is durable in the file and
-  needs no repeat.
+  needs no repeat. The same "per connection, set it where the connection opens"
+  rule applies to the lock wait: `database.busy_timeout_ms` is handed to the
+  driver as the connection opens, not written as a pragma and not left at a
+  driver default.
+- **The MVP store is SQLite; the deployment store is PostgreSQL** (Stack above).
+  Which driver is behind a query is a fact about the deployment, not about the
+  contract: a lock the store will not hand over is answered with the same named
+  code (`BUSY`, 06-conventions), with the same `details` and the same status,
+  whoever raised it. What *recognizes* the condition is per driver, and the docs
+  name that instead of smoothing it over: SQLite's DBAPI error carries no code for
+  the condition, only wording, so `core.db` matches that wording against a named
+  list, and that list is the one place a store migration adds the next driver's
+  signal (Postgres has its own SQLSTATE for it, and its deadlock wording). The
+  migration therefore **adds a mapping**; it does not move a behavior callers
+  already depend on.
 - **One live lease per card is a transaction rule, not a unique index.** The
   claim is a read ("does a live lease exist?") followed by a write, and SQLite
   takes its write lock lazily, so two deferred transactions can both read "no
@@ -228,7 +308,7 @@ service**, shaped exactly like the agent runners:
   queue table + REST contract reserved since M0. When built: stateless,
   N replicas, loop = `claim → translate (ollama/API per project settings)
   → post result`. Idempotent per `(card_id, lang, src_hash)`; dead workers
-  handled by job-lease expiry — same machinery as card leases (03-jobs,
+  handled by job-lease expiry — same machinery as card leases (03-ddl,
   06-jobs). Own container / systemd unit whenever it appears.
 - Same template for future consumers: native CI runner, embeddings/search,
   webhook fan-out.
@@ -244,7 +324,7 @@ service**, shaped exactly like the agent runners:
   pushes only from
   merge-capable accounts, and those merge only under a `request_merge`
   grant — executed by the wrapper, or by the agent itself in the
-  runner-less MVP (07-merge). The board server itself holds
+  runner-less MVP (07-merging). The board server itself holds
   no git-host credentials — only the agent hosts do (in the MVP, the
   developer's own git credentials).
 - Devops execution is post-MVP. When it opens: dedicated unprivileged

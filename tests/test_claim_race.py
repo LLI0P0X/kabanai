@@ -31,8 +31,12 @@ whatever the real query returned, so it decides nothing about the outcome.
 claimant that never sees the other's marker is the claimant SQLite blocked in front
 of its transaction, and only a bound keeps that expected block from hanging the run.
 The verdict does not depend on its length — a shorter wait only moves the loser's
-guard read later, which is the same answer — it only has to stay under SQLite's own
-lock-wait timeout so the loser waits rather than errors.
+guard read later, which is the same answer — but it has to stay **inside** the
+store's own lock wait (`database.busy_timeout_ms`, docs/09), because past that the
+loser stops waiting and answers `BUSY` (docs/06) instead of the `ALREADY_CLAIMED`
+this file is about. So the bound is derived from the setting rather than written
+here: a deployment that lowers the wait lowers this bound with it, and the test
+keeps asking the same question at whatever the configured wait is.
 """
 
 import asyncio
@@ -42,7 +46,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from kabanai.core.db import readonly
+from kabanai.core.db import busy_timeout_ms, readonly
 from kabanai.events.bus import feed
 from kabanai.modules.actors.service import actor as actor_of
 from kabanai.modules.attempts.repo import for_card, live_for, live_lease
@@ -50,8 +54,17 @@ from kabanai.modules.cards.service import find_card
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+#: The share of the store's lock wait this harness is allowed to spend waiting for
+#: the other claimant's guard read (see the docstring for why the wait has to be
+#: inside that lock wait at all). The whole bound comes from the setting; this is
+#: the only choice the harness makes about it.
+HANDOFF_SHARE = 0.2
+
 #: Bound on a child's wait for the other child's guard read — see the docstring.
-GUARD_HANDOFF_S = "1.0"
+#: `HANDOFF_SHARE` of `database.busy_timeout_ms`, which is 1 s at the shipped
+#: default of 5000 ms (docs/09) — the same margin a hand-written "1.0" carried,
+#: now moving with the setting instead of beside it.
+GUARD_HANDOFF_S = f"{busy_timeout_ms() * HANDOFF_SHARE / 1000:.3f}"
 
 #: The board's two racer names, and the marker slot each one leaves behind.
 RACERS = (("racer-one", "1"), ("racer-two", "2"))

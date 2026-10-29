@@ -26,6 +26,12 @@ decoration (docs/09-enforcement):
 
 The hooks are registered on `engine.sync_engine`: SQLAlchemy calls the
 `connect` and `begin` hooks synchronously, so an `async` hook is never awaited.
+
+A third thing lives here because it is a property of the connection too: the
+**wait for the write lock** (`database.busy_timeout_ms`, docs/09-architecture),
+handed to the driver as the connection opens rather than left at a driver default
+nobody named. When that wait runs out the caller gets `BUSY` (docs/06) rather
+than a driver traceback — see `_refuse_lock_timeouts`.
 """
 
 from __future__ import annotations
@@ -36,7 +42,11 @@ from contextlib import asynccontextmanager
 
 from sqlalchemy import event
 from sqlalchemy import text as sa_text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from .config import resolve_system_settings
+from .errors import BUSY, reject
 
 DB_PATH_ENV = "KABANAI_DB"
 DEFAULT_DB_PATH = "data/kabanai.sqlite"
@@ -52,6 +62,19 @@ BEGIN_IMMEDIATE = "BEGIN IMMEDIATE"
 #: Asked bare, SQLite answers the connection's current setting rather than
 #: changing it, which is what makes a test able to read the rule back.
 FK_SETTING = "PRAGMA foreign_keys"
+
+#: The driver wording that means "the store would not hand over its write lock
+#: within the wait". The DBAPI exception carries no code for the condition, so
+#: the text is what there is to match, and this list is the one place a store
+#: migration adds the next driver's wording — the *refusal* does not change
+#: (docs/09: the MVP store is SQLite, the deployment store is PostgreSQL).
+LOCK_MARKERS: tuple[str, ...] = ("database is locked", "database is busy")
+
+
+def busy_timeout_ms() -> int:
+    """The configured wait for the store's write lock (docs/09-config)."""
+
+    return resolve_system_settings().database.busy_timeout_ms
 
 
 def db_path() -> str:
@@ -97,12 +120,52 @@ def _engine(*, write_lock: bool = False) -> AsyncEngine:
     already on when the transaction starts.
     """
 
-    engine = create_async_engine(db_url())
+    engine = create_async_engine(
+        db_url(),
+        # The lock wait is per connection as well, so it is set where the
+        # connection opens (docs/09). sqlite3's own default happens to be 5 s —
+        # the same number as the default setting — which is the point: the
+        # behavior is unchanged, it is now a named, configurable choice a test
+        # can drive and a deployment can raise.
+        connect_args={"timeout": busy_timeout_ms() / 1000},
+    )
     event.listen(engine.sync_engine, "connect", _manual_isolation)
     event.listen(engine.sync_engine, "begin", _foreign_keys_on)
     if write_lock:
         event.listen(engine.sync_engine, "begin", _write_lock_at_open)
     return engine
+
+
+@asynccontextmanager
+async def _refuse_lock_timeouts() -> AsyncIterator[None]:
+    """Turn an expired lock wait into the refusal docs/06 names: `BUSY`.
+
+    A store that will not hand over its write lock is a refusal of the *store*,
+    not of the board: this service read no card state at all, so it can name
+    nothing about the card except the timeout that ran out. That is why the
+    refusal carries `busy_timeout_ms` and no `legal` set, and why nothing here
+    retries on the caller's behalf — a second writer holding the lock is board
+    state this service has not read, so retrying would be guessing at it
+    (docs/09-enforcement).
+
+    Registered around the connection (not around each statement) so the wait
+    that expires *opening* a `BEGIN IMMEDIATE` is refused the same way as one
+    that expires mid-transaction; both mean the same thing to the caller.
+    """
+
+    try:
+        yield
+    except OperationalError as exc:
+        measured = str(exc.orig if exc.orig is not None else exc).lower()
+        if not any(marker in measured for marker in LOCK_MARKERS):
+            raise
+        timeout = busy_timeout_ms()
+        raise reject(
+            BUSY,
+            "the store did not hand over its write lock in time: nothing was read"
+            " or written, so run the same call again",
+            details={"busy_timeout_ms": timeout},
+        ) from exc
 
 
 @asynccontextmanager
@@ -118,7 +181,7 @@ async def transaction() -> AsyncIterator:
     ensure_db_dir()
     engine = _engine(write_lock=True)
     try:
-        async with engine.begin() as conn:
+        async with _refuse_lock_timeouts(), engine.begin() as conn:
             yield conn
     finally:
         await engine.dispose()
@@ -136,7 +199,7 @@ async def readonly() -> AsyncIterator:
     ensure_db_dir()
     engine = _engine()
     try:
-        async with engine.connect() as conn:
+        async with _refuse_lock_timeouts(), engine.connect() as conn:
             yield conn
     finally:
         await engine.dispose()
@@ -148,7 +211,7 @@ async def snapshot_board(destination: str) -> None:
     ensure_db_dir()
     engine = _engine()
     try:
-        async with engine.connect() as conn:
+        async with _refuse_lock_timeouts(), engine.connect() as conn:
             await conn.execute(sa_text("VACUUM INTO :dest").bindparams(dest=destination))
     finally:
         await engine.dispose()

@@ -43,14 +43,14 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `list_cards` | 1 | `{project, limit, stage?, domain?}` → compact rows (key, title, priority, stage, min_level). Never returns descriptions. `limit` is required so a scan has an end the caller chose; `unblocked_only` is fixed true (02: blocked cards never appear in a live stage) — there is no flag that asks for them, and `limit` cuts the queue's own order, so what a cut keeps is the queue deciding |
 | `get_attempts` | 1 | `{card_key, limit?}` → debrief history (for archaeology) |
 | `update_card` | refiner fields: 2 | `{card_key, fields}` — L1 may update only `context_pointers`, `labels`. L2 may update spec fields (`title_en`, `description_en`, `acceptance`, `verification`, `docs_notes`, `priority`, `min_level` (up only — lowering requires human), `branch`) |
-| `move_stage` | stage-dependent (02 table) | `{card_key, to, reason}` — validated against the state machine; illegal move → error with the legal set |
+| `move_stage` | stage-dependent (02 table) | `{card_key, to, reason}` — validated against the state machine; illegal move → error with the legal set. `reason` is prose the caller states, so it is capped by `limits.reason_chars` (`BUDGET` with the measured length and the cap, never a shortened reason kept on the row) |
 | `complete_attempt` | 1 | `{attempt_id, outcome, verification_results?: [{cmd, ok, output_ref}], pointers?}` → closes attempt with `status=completed`; `outcome=success` + verification commands present requires all-ok results to enter `review_queue` |
 | `post_debrief` | 1 | `{attempt_id, failure_class, summary (within `limits.debrief_summary_tokens`), pointers, suggestion?}` → closes attempt as failure, applies routing (02 table) |
 | `add_comment` | 1 | `{card_key, text}` → event `comment.added` |
 | `flag_card` | 1 to set, human to clear `needs_human` | `{card_key, set?: {needs_human, risk, suggest_split, blocked_by: card_key}, clear?: [needs_human\|risk\|suggest_split]}` — `clear` takes flags only; a `blocked_by` written through `set` is removed by `unlink_card`, because a flag and a link are different rows |
-| `unlink_card` | 1 (a link the bearer itself created); human for any | `{card_key, type: blocked_by, to_card_key, reason}` → deletes that `card_links` row and writes `card.unlinked`. Ships at **M1**: the `env` failure class creates an `infra-fix` card and links it without asking anyone, so the undo has to exist in the same milestone or one bad link strands a card forever. The service refuses a pair from two different projects and a `blocked_by` link that would close a cycle (02-rules) |
+| `unlink_card` | 1 (a link the bearer itself created); human for any | `{card_key, type: blocked_by, to_card_key, reason}` → deletes that `card_links` row and writes `card.unlinked`. Ships at **M1**: the `env` failure class creates an `infra-fix` card and links it without asking anyone, so the undo has to exist in the same milestone or one bad link strands a card forever. What it refuses: a pair from two projects (`CONFLICT` — the one-project rule of 02-rules, re-read here rather than re-written); a `type` this build cannot unlink (`ILLEGAL_MOVE` with the legal set, which at M1 is `blocked_by` alone — the rest arrive with the splitting machinery); a link this card does not record (`ILLEGAL_MOVE`, and the refusal names the links it **does** record, since a wrong `to_card_key` is a caller mistake the caller can fix); a link the bearer did not write (`LEVEL_REQUIRED`, naming its writer); an over-long `reason` (`BUDGET`, 06-conventions). No cycle guard runs on an undo: deleting a row cannot close a cycle, and the graph rules are enforced where a link is written (below, *`blocked_by` is a link, not a flag*) |
 | `create_subtask` | 2 | `{parent_key, title_en, description_en, acceptance?, priority, domain} → new card key` (stage inherited sensibly: from `refinement` parent → `ready`). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
-| `split_card` | 2 | `{card_key, children: [...], keep: "none|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
+| `split_card` | 2 | `{card_key, children: [...], keep: "none\|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `link_branch` | 1 | `{card_key, branch, base}` → registers in `card_branches` (stacked branch when base is another card branch, 07) |
 | `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → moves card per 02-review rules. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`. Nothing consumes that contract at M1: the merge itself is the agent's own terminal git under the MVP trust model (07-mvp), and the wrapper that would execute this contract is M2's core piece (10-M2). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2, which is when the grant stops being a promise |
@@ -60,7 +60,11 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 
 - **Errors** are structured: `{error: {code, message, details?, legal?}}`,
   where `details` carries what the caller can act on (`ALREADY_CLAIMED` names
-  the live lease, `BUDGET` names the measured count and the cap). Codes:
+  the live lease, `BUDGET` names the measured count and the cap). Every prose
+  value a caller states has its cap in `limits` — including the `reason` a
+  `move_stage` or an `unlink_card` carries (`limits.reason_chars`, deliberately
+  generous: the cap is there to stop a runaway dump reaching the feed, not to
+  shorten a real explanation). Codes:
   `NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER,
   STALE_LEASE, UNKNOWN_CARD, BUDGET`, plus the ones the transports need to
   name an id rather than guess: `UNKNOWN_ATTEMPT`, `UNKNOWN_ACTOR`,
@@ -68,7 +72,15 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   actor), `SCOPE_DENIED` (valid token, does not reach that project),
   `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
   collides with state already recorded — duplicate name, self-referencing
-  branch base, a link that would duplicate or strand). `NO_JOB` is reserved
+  branch base, a link that would duplicate or strand), and `BUSY` (the store
+  would not hand over its write lock within `database.busy_timeout_ms`, so the
+  service read no board state at all and can name nothing about the card: the
+  caller's move is to run the same call again, not to edit anything — the
+  `details` carry the timeout that expired, which is the only fact there is).
+  A refusal of the *store*, not of the board, and it still gets a named code
+  rather than a driver traceback, because the deployment store is PostgreSQL
+  (09-server-internals) and a lock failure there is the same contract behind a
+  different driver. `NO_JOB` is reserved
   for the job services at the end of this doc: it joins the list when those
   routes exist, and nothing answers it today. `STALE_LEASE` and `NOT_LEASE_HOLDER` are one situation cut in
   two, and the cut is *whose lease was it*: `STALE_LEASE` — the lease the call

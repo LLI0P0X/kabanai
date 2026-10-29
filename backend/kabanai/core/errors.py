@@ -22,12 +22,16 @@ class RejectionCode(StrEnum):
     STALE_LEASE, UNKNOWN_CARD, BUDGET`), then "the ones the transports need to
     name an id rather than guess" — `UNKNOWN_ATTEMPT`, `UNKNOWN_ACTOR`,
     `UNKNOWN_PROJECT`, `UNKNOWN_TOKEN`, `SCOPE_DENIED`, `ROLE_REQUIRED`,
-    `CONFLICT`. `NOT_IMPLEMENTED` comes from the tool table's declared-boundary
-    rows, which name it as their answer. Nothing here was invented on this side
-    of the wire. docs/06 also reserves `NO_JOB` for the job services and says
-    nothing answers it today, so it stays out of this enum until those routes
-    exist — an answer that fits nothing in this list is a refusal without a code,
-    and that is a bug worth naming, not a code to coin quietly.
+    `CONFLICT`. `BUSY` comes from the same list, from the paragraph that says a
+    refusal of the *store* gets a named code too — `core.db` raises it when the
+    driver will not hand over its write lock in `database.busy_timeout_ms`, and
+    it is the one code no service raises itself. `NOT_IMPLEMENTED` comes from the
+    tool table's declared-boundary rows, which name it as their answer. Nothing
+    here was invented on this side of the wire: docs/06 reserves `NO_JOB` for the
+    job services and says nothing answers it yet, so it stays out of this enum
+    until those routes exist — an answer that fits nothing in this list is a
+    refusal without a code, and that is a bug worth naming, not a code to coin
+    quietly.
     """
 
     NO_TASK = "NO_TASK"
@@ -46,6 +50,7 @@ class RejectionCode(StrEnum):
     ROLE_REQUIRED = "ROLE_REQUIRED"
     SCOPE_DENIED = "SCOPE_DENIED"
     CONFLICT = "CONFLICT"
+    BUSY = "BUSY"
 
 
 # One name per code: services pass these to `reject`, never a string literal.
@@ -65,6 +70,7 @@ UNKNOWN_ACTOR = RejectionCode.UNKNOWN_ACTOR
 ROLE_REQUIRED = RejectionCode.ROLE_REQUIRED
 SCOPE_DENIED = RejectionCode.SCOPE_DENIED
 CONFLICT = RejectionCode.CONFLICT
+BUSY = RejectionCode.BUSY
 
 
 class RejectionData(BaseModel):

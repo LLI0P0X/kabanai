@@ -29,7 +29,7 @@ claim of a role is never trusted (nor is its claim of a level).
 MCP enforces levels server-side; an L1 agent calling `record_review` gets
 `LEVEL_REQUIRED`, never a silent pass. Until the review service exists the same
 call answers `NOT_IMPLEMENTED` to every level — a refusal either way, and the
-sentence above becomes true when M2 builds the service behind it (06-declared).
+sentence above becomes true when M2 builds the service behind it (06-tools).
 `project_members.level` overrides the agent's global default per project.
 
 ## Task pickup algorithm
@@ -99,7 +99,7 @@ blowup). Once the wrapper exists, it — not the agent — is responsible for:
    fetch before the attempt, create the attempt worktree
    (`worktrees/<KEY>-<attempt6>/`) from the card branch, inject the
    commit-msg hook, push the branch at attempt end, execute merges when the
-   board grants one (07-merge), and report branch state (status + head sha)
+   board grants one (07-merging), and report branch state (status + head sha)
    to the board ledger. The board server never touches git (07-layout).
 2. **Skills sync**: pull `skills` rows for the project (shared + project),
    write to the worktree `.claude/skills/`, compare by `sha`.

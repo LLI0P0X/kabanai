@@ -36,6 +36,10 @@ class Limits(BaseModel):
     debriefs_in_payload: int = 3
     description_words: int = 400
     title_chars: int = 80
+    # docs/06: the `reason` a caller states on `move_stage` / `unlink_card` is prose
+    # like any other, so it has a cap. Deliberately the widest one here: the cap stops
+    # a runaway dump reaching the feed, it does not shorten a real explanation.
+    reason_chars: int = 2000
 
 
 class Lease(BaseModel):
@@ -166,11 +170,32 @@ class Serving(BaseModel):
     origin: str = "http://board.local"
 
 
+class Database(BaseModel):
+    """Server-scoped: which store answers, and how long one may wait on it.
+
+    `busy_timeout_ms` is how long the driver waits for the store's write lock
+    before the service stops waiting and answers `BUSY` (docs/06-conventions)
+    carrying this number. It is a setting because the wait is an operational
+    choice, not a driver default nobody named: one writer at a time is normal
+    here (the CLI and a server process touch the same file, and two claimants
+    racing for one card is a tested scenario), so the number has to be big
+    enough that a real handoff waits instead of erroring, and small enough that
+    a wedged writer surfaces as a refusal inside one tool call. Server-scoped
+    rather than project-scoped because which store is behind a query is a fact
+    about the deployment, not about a project (docs/09-architecture: the MVP
+    store is SQLite, the deployment store is PostgreSQL).
+    """
+
+    model_config = CLOSED
+    busy_timeout_ms: int = 5000
+
+
 class SystemSettings(BaseModel):
     model_config = CLOSED
     housekeeping: Housekeeping = Housekeeping()
     worker: Worker = Worker()
     serving: Serving = Serving()
+    database: Database = Database()
 
 
 def project_defaults() -> Mapping[str, Any]:

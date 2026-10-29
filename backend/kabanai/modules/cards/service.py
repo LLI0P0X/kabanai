@@ -68,6 +68,7 @@ from .repo import (
     find,
     insert_card,
     insert_link,
+    link_targets,
     links_of,
     list_cards,
     open_ids,
@@ -80,7 +81,14 @@ STAGE_ORDER = ("backlog", "refinement", "ready", "in_progress", "review_queue", 
 
 LEGAL_MOVES: Mapping[str, frozenset[str]] = {
     "backlog": frozenset({"refinement"}),
-    "refinement": frozenset({"ready", "done"}),
+    # docs/02's diagram gives `done` exactly one incoming arrow, from
+    # `in_review`, and there is no `refinement -> done` edge to grant: review is
+    # mandatory for every card. The `spike` label exempts the **branch** half of
+    # the `done` gate (see `move` below), never the review half — so a research
+    # card walks `review_queue -> in_review -> done` like any other, because
+    # research nobody read is the one output this board cannot reconstruct
+    # afterwards.
+    "refinement": frozenset({"ready"}),
     "ready": frozenset({"in_progress"}),
     "in_progress": frozenset({"ready", "refinement", "review_queue"}),
     "review_queue": frozenset({"in_review"}),
@@ -496,9 +504,10 @@ async def _closed_cycle(conn, *, blocked_from: str, blocked_to: str) -> list[str
 
     Adding a `blocked_by` link back the other way (`blocked_to -> blocked_from`) would put
     every card on that path in a cycle: each is blocked by a card that is blocked by it, so
-    none of them can ever become pickable and none can reach `done`. docs/06:127 makes that
-    a refusal written before the link lands, "not patched later", and names the code —
-    `CONFLICT`, the same as the self-link, the duplicate and the cross-project pair.
+    none of them can ever become pickable and none can reach `done`. docs/06-conventions
+    makes that a refusal written before the link lands, "not patched later", and names
+    the code — `CONFLICT`, the same as the self-link, the duplicate and the cross-project
+    pair.
     Breadth-first, so the refusal names the shortest cycle rather than any walk.
     """
 
@@ -539,7 +548,7 @@ async def write_primary_branch(
 
 
 async def link(conn, *, from_ref: str, to_ref: str, type: str, actor_id: str) -> LinkRow:
-    """Blocked is a link, not a flag (docs/02), and the graph rules are docs/06:127's.
+    """Blocked is a link, not a flag (docs/02), and the graph rules are docs/06-conventions's.
 
     Four refusals answer `CONFLICT` before the row is written — a self-link, a duplicate
     of a link already recorded, a pair from two projects (cross-project blocking is docs/10
@@ -599,26 +608,31 @@ async def unlink(
     actor_id: str,
     reason: str | None = None,
 ) -> LinkRow:
-    """A link is a row, so undoing one is a delete — and nothing else (docs/03:286-288).
+    """A link is a row, so undoing one is a delete — and nothing else (docs/03-notes).
 
     The delete, the `card.unlinked` audit row and the `cards.updated_at` bump land in one
     transaction. docs/02 says the un-doing "touches no other table", so no stage, no flag
     and no attempt moves here: a card that was parked by the `env` failure class becomes
     pickable because the graph changed, not because anything was edited around it.
 
-    Four refusals, each named. A type the signature does not carry (`ILLEGAL_MOVE` naming
-    `blocked_by`): docs/06's row and docs/02:47 both type the argument, so undoing a
+    Five refusals, each named. A type the signature does not carry (`ILLEGAL_MOVE` naming
+    `blocked_by`): docs/06's row and docs/02-rules both type the argument, so undoing a
     `parent`/`relates`/`split_from` row belongs to the splitting machinery that ships at
     M2 (docs/10), not to a tool that can delete a row nothing writes yet. A pair from two
     projects (`CONFLICT`, the same rule `link` enforces, so an undo cannot be used to
     launder a link out of a foreign pair). A link the board does not carry (`ILLEGAL_MOVE`
-    with what this card actually records — answering success for an undo of nothing would
-    be a lie the next query cannot undo). And, for an agent, a link the bearer did not
-    write (`LEVEL_REQUIRED`: docs/06's level column and docs/02:47 make "a link the bearer
+    naming every link this card **does** carry, each as a `to_card_key` and a `type` —
+    docs/06 asks for that shape because a wrong `to_card_key` is the caller's own mistake
+    to fix — and answering success for an undo of nothing would be a lie the next query
+    cannot undo). And, for an agent, a link the bearer did not
+    write (`LEVEL_REQUIRED`: docs/06's level column and docs/02-rules make "a link the bearer
     itself created" the L1 rule and everything else a human act). Authorship comes from
     `who_linked` — `card_links` has no creator column, so the audit row that landed with
     the link is that fact — and the refusal carries the author's **name**, because the
-    caller's next move is to ask that human by name.
+    caller's next move is to ask that human by name. The fifth is not about the graph: a
+    `reason` over `limits.reason_chars` answers `BUDGET` with the measured length and the
+    cap, because the reason is written into the feed and docs/06 caps every prose value a
+    caller states — never a trimmed reason kept on the audit row.
     """
 
     source = await find_card(conn, from_ref)
@@ -641,8 +655,22 @@ async def unlink(
         raise reject(
             ILLEGAL_MOVE,
             f"{source.key} carries no {type} link to {target.key} to remove",
-            details={"recorded_from_this_card": sorted(row.type for row in recorded)},
+            details={
+                # docs/06's row promises the refusal "names the links it **does** record,
+                # since a wrong `to_card_key` is a caller mistake the caller can fix".
+                # Link *types* alone cannot be acted on: a caller that asked for `KBN-9`
+                # while the board carries one `blocked_by` link, to `KBN-7`, is told only
+                # that its own argument was wrong, not what to pass instead.
+                "recorded_from_this_card": [
+                    {"to_card_key": key, "type": kind}
+                    for key, kind in await link_targets(conn, card_id=source.id)
+                ]
+            },
         )
+    # Both cards are in one project by here, so one settings read covers the pair.
+    settings = await resolve(conn, source.project_id)
+    if reason is not None:
+        require_chars("card.reason", reason, settings.limits.reason_chars)
     mover_level = await agent_level(conn, project_id=source.project_id, actor_id=actor_id)
     if mover_level is not None:
         author = await who_linked(conn, from_card=source.id, to_card=target.id, type=type)
@@ -836,6 +864,13 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
             legal=sorted(LEGAL_MOVES[card.stage]),
         )
     settings = await resolve(conn, card.project_id)
+    # docs/06: `reason` is prose the caller states, so it has a cap like every
+    # other prose value, and the cap is read from settings, not written here. It
+    # is the widest prose cap on the board on purpose (docs/09): its job is to
+    # stop a runaway dump reaching the feed, not to shorten a real explanation.
+    # And it is a refusal, never a trim: the measured length and the cap come
+    # back, and the card keeps no half a reason.
+    require_chars("card.reason", reason, settings.limits.reason_chars)
     lease = await live_lease(conn, card_id=card.id)
     level = await agent_level(conn, project_id=card.project_id, actor_id=actor_id)
     agent = level is not None
@@ -930,9 +965,21 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
         if card.branch is not None:
             merged = [row for row in merged if row.branch == card.branch]
         if not merged and not (SPIKE_LABEL in json.loads(card.labels) and not rows):
+            # The sentence has to be true about the ledger the caller can go and read
+            # (docs/06: a refusal carries `details` that let the caller act). A card may
+            # carry reports for several branches, so "no merged branch for it" is false
+            # whenever a **secondary** branch is merged and only the branch the pointer
+            # names is not: with a pointer the gate asks for a merged report *on that
+            # branch*, and the message says so. `details` then names the branch the card
+            # points at and what the ledger really recorded, which is the pair of facts
+            # behind the caller's two moves — report the pointer's state, or point the
+            # card at the branch that carries the work.
+            recorded = [{"branch": row.branch, "status": row.status} for row in rows]
+            where = f" on {card.branch}" if card.branch is not None else " for it"
             raise reject(
                 ILLEGAL_MOVE,
-                f"{card.key} cannot be done: the ledger records no merged branch for it",
+                f"{card.key} cannot be done: the ledger records no merged branch{where}",
+                details={"card_branch": card.branch, "recorded": recorded},
             )
     await write_fields(conn, card.id, {"stage": to_stage})
     await publish(

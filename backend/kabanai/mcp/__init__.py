@@ -28,6 +28,7 @@ from __future__ import annotations
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.routing import Route
 
 from ..core.config import resolve_system_settings
 from .tools import TOOLS
@@ -75,10 +76,15 @@ class Door:
         for handler in TOOLS:
             self.server.add_tool(handler)
         self.app = self.server.streamable_http_app(
-            # The door answers the whole configured path (`POST /mcp`, docs/06), so
-            # the parent app mounts it at `/` with its own routes declared first —
-            # the other verified layout (sub path `/` under a `/mcp` mount) puts the
-            # same route one level deeper and buys nothing.
+            # The door answers the whole configured path (`POST /mcp`, docs/06):
+            # the SDK registers its route at exactly this string, so the parent
+            # app must not `mount(serving.mcp_path, self.app)` — a `Mount`
+            # compiles `path + "/{path:path}"` and rewrites only `root_path`, so
+            # `POST /mcp` never matches it (307 from the slash redirect), and the
+            # retried `POST /mcp/` reaches a child whose own route still expects
+            # `/mcp` and answers 404 (*verified on these versions, against what
+            # docs/mcp-sdk-2.3.0-recipe.md §3 recorded). The parent forwards the
+            # paths in `paths` below and nothing else.
             streamable_http_path=self.path,
             json_response=True,
             stateless_http=True,
@@ -90,3 +96,11 @@ class Door:
         #: Capture it now: the next `streamable_http_app()` call replaces it, and
         #: before the first call the property raises.
         self.manager = self.server.session_manager
+        #: Every path this ASGI app answers: the configured `serving.mcp_path`,
+        #: plus the `/.well-known/oauth-protected-resource…` companion the SDK
+        #: registers next to it for the authorization spec. Read off the built app
+        #: rather than spelled out here, so the parent's forwarding gate and the
+        #: door cannot drift apart if the SDK adds a path of its own (docs/09).
+        self.paths: tuple[str, ...] = tuple(
+            route.path for route in self.app.routes if isinstance(route, Route)
+        )

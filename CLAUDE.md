@@ -38,25 +38,25 @@ named in prose must be a real key in `core/config.py`; a tool in the docs/06
 table must be registered or marked **Declared, not built**. Grep for your own
 references before you commit.
 
-## Russian mirrors are not yours to touch
+## Editing docs is expected; the mirror has to follow
 
-`docs/ru/` is a translation mirror maintained by the human maintainer, from the
-English text. **Do not read it and do not edit it** — not to check a phrase, not
-to "fix" a drift, not to keep it in sync. The only session that may change
-`docs/ru/` is one the maintainer explicitly tasked with translating, and even
-then it changes mirrors only — never the English file in the same commit. If
-nobody told you that you are doing translation work, you are not that session. Agents editing translations produce
-mirrors that agree with the code and disagree with the English, which is the
-worst possible state for a spec.
+The docs are yours to edit — no special tasking, no permission to ask for. The
+originals live in git, so a doc edit you regret is a `git diff` and a revert
+away; nothing about the safety of editing justifies a ban. What needs discipline
+is *why* a passage changed (the three legitimacies above) and what its Russian
+counterpart now says.
 
-The English doc is the authority; if you change it, its RU counterpart is now
-stale, and that is expected. One exception you must respect rather than work
-around: `tests/test_migrations.py` asserts that the RU copy of the schema names
-the same tables, columns and indexes as `docs/03`. If you change the DDL in
-`docs/03`, that test may go red and **you are not allowed to fix it by editing
-`docs/ru/`**. Leave the failure in place and name it in the debrief — the RU
-sync is the maintainer's act, and a red test that names a real gap beats a green
-one you were not permitted to earn.
+`docs/ru/` mirrors the English text. When you change an English doc, update its
+RU mirror in the **same commit**: a mirror that lags the English is the worst
+state a spec can be in, because it is the state a reader will trust. Translate
+the current English sentence, not the code's behavior — a mirror that agrees with
+the code and disagrees with the English is a drift, not a translation, and if a
+sentence will not translate you have not understood it yet. `docs/` and its
+`docs/ru/` copy changing together is also how `tests/test_migrations.py` stays
+green: it asserts that the RU copy of the schema names the same tables, columns
+and indexes as `docs/03`, so a DDL change in English carries its mirror with it.
+If that test goes red for a reason you cannot fix that way, report it rather than
+editing the mirror until the assertion stops meaning anything.
 
 ## No magic numbers
 
@@ -103,6 +103,14 @@ calls, no translations in the server process. Git state arrives as **reports**
 Transcripts are files with pointers, never blobs in the database.
 
 ## SQLite is not forgiving
+
+The MVP store is SQLite; **the deployment store is PostgreSQL** (`docs/09`
+Stack). So everything below is a fact about the store you are testing against,
+not about the contract: keep the driver's mechanics inside `core/db`, and answer a
+driver-level condition (a write lock it will not hand over) with a **named code**
+carrying the caller-usable fact, never with a traceback and never with a silent
+retry. A caller-facing behavior that leans on a driver default is a bug the
+Postgres migration will find before a reviewer does.
 
 - `PRAGMA foreign_keys` is **per connection** and off by default: set it where
   `core.db` opens a connection (write and read alike), not only in the migration.

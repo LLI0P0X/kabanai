@@ -358,15 +358,27 @@ async def domains_of(conn, *, project_id: str, actor_id: str) -> list[str]:
     return json.loads(member.domains)
 
 
-async def max_concurrent_of(conn, *, actor_id: str) -> int:
-    """The pickup filter reads this (docs/09: worker default, per-runner override)."""
+async def max_concurrent_of(conn, *, actor_id: str) -> int | None:
+    """An **agent's** live-lease cap, or `None` for an actor that has no worker-side cap.
 
-    settings = resolve_system_settings()
+    docs/05-pickup writes the filter for an agent ("fewer live leases than its effective
+    `max_concurrent_attempts`") and docs/09 classes the key as **worker-side**: it is the
+    number a runner obeys, and one session per attempt is the design's whole point. A human
+    is not a runner — the escalation layer the humans are is expected to hold several cards
+    at once, so `None` here means the question does not arise for them rather than that
+    some default applies. Where an agent is concerned, the per-agent `agents.config`
+    override wins over the `worker.max_concurrent_attempts` system default (docs/05-config);
+    the control plane that **writes** that override is M2, so until then the default is the
+    effective cap for every agent.
+    """
+
     agent = await find_agent(conn, actor_id)
     if agent is None:
-        return settings.worker.max_concurrent_attempts
+        return None
     configured = json.loads(agent.config).get("max_concurrent_attempts")
-    return configured if isinstance(configured, int) else settings.worker.max_concurrent_attempts
+    if isinstance(configured, int):
+        return configured
+    return resolve_system_settings().worker.max_concurrent_attempts
 
 
 async def set_status(conn, *, project_id: str, actor_id: str, status: str) -> AgentRow:
