@@ -55,7 +55,7 @@ from ..actors.service import (
 from ..cards.models import CardRow
 from ..cards.repo import links_of
 from ..cards.service import (
-    blocking_open,
+    blocker_keys,
     create,
     find_card,
     flag,
@@ -203,7 +203,11 @@ async def claim(conn, *, card_ref: str, actor_id: str) -> tuple[CardRow, Attempt
                 ILLEGAL_MOVE,
                 f"only a `ready` card may be claimed; {card.key} is in {card.stage}",
             )
-        blockers = await blocking_open(conn, card.id)
+        # `card_links` stores ids (docs/03) while a caller of the door speaks keys, so
+        # this refusal answers in the vocabulary it was asked in — the `unlink_card`
+        # precedent (cards/repo), and docs/06's rule that an id in a refusal body is a
+        # fact the caller cannot act on: the next move is to finish *that* card by key.
+        blockers = await blocker_keys(conn, card_id=card.id)
         if blockers:
             raise reject(
                 ILLEGAL_MOVE,
