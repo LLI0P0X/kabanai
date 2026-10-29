@@ -1,15 +1,20 @@
 """SQL for `cards` and `card_links` (docs/09: repo.py owns the SQL).
 
 Column names written here are the docs/03 DDL names; nothing else reads them
-except the row models in `models.py`.
+except the row models in `models.py`. The one table read here that is **not**
+this module's is the audit row that says who wrote a link — a cross-module read,
+which is legal while there is one database; the bus stays the only writer of it.
 """
 
 from __future__ import annotations
+
+import json
 
 from sqlalchemy import delete, insert, select, update
 
 from ...core.dtime import now_text
 from ...core.ulid import new_ulid
+from ...events.bus import EVENTS_TABLE
 from .models import CARD_LINKS, CARDS, CardRow, LinkRow
 
 WRITABLE = (
@@ -115,6 +120,19 @@ async def write_fields(conn, card_id: str, fields: dict) -> None:
     )
 
 
+async def touch(conn, *, card_id: str) -> None:
+    """`cards.updated_at` for a mutation that changed no card column.
+
+    A link row is not a card column, so `write_fields` would be a lie here: the card
+    itself keeps every one of its own values. docs/09 still asks that a mutation and its
+    audit row land together, and this is the half that says the card was touched.
+    """
+
+    await conn.execute(
+        update(CARDS).where(CARDS.c.id == card_id).values(updated_at=now_text())
+    )
+
+
 async def insert_link(conn, *, from_card: str, to_card: str, type: str) -> LinkRow:
     row = LinkRow(from_card=from_card, to_card=to_card, type=type)
     await conn.execute(
@@ -151,6 +169,29 @@ async def linked_from(conn, *, card_id: str, type: str) -> list[str]:
         (CARD_LINKS.c.to_card == card_id) & (CARD_LINKS.c.type == type)
     )
     return [hit[0] for hit in await conn.execute(stmt)]
+
+
+async def who_linked(conn, *, from_card: str, to_card: str, type: str) -> str | None:
+    """The actor whose `card.linked` row wrote this link, or None if none did.
+
+    `card_links` is three columns and a PK (docs/03) — there is no creator column — so
+    who wrote a link is an audit fact, not a card fact: the bus published the `card.linked`
+    row in the same transaction as the link itself. Newest match wins, because a link can
+    be deleted and written again and the older row is history, not the fact in force.
+    docs/02 and docs/06 make that fact the level gate for `unlink_card` ("a link the
+    bearer itself created"), so it is read here rather than invented by the caller.
+    """
+
+    stmt = (
+        select(EVENTS_TABLE.c.actor_id, EVENTS_TABLE.c.payload)
+        .where((EVENTS_TABLE.c.type == "card.linked") & (EVENTS_TABLE.c.card_id == from_card))
+        .order_by(EVENTS_TABLE.c.id.desc())
+    )
+    for hit in await conn.execute(stmt):
+        written = json.loads(hit[1])
+        if written.get("to_card") == to_card and written.get("type") == type:
+            return hit[0]
+    return None
 
 
 async def open_ids(conn, card_ids: list[str]) -> list[str]:

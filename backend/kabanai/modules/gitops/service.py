@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from ...core.errors import CONFLICT, ILLEGAL_MOVE, reject
 from ...events.bus import publish
-from ..cards.repo import write_fields
-from ..cards.service import find_card
+from ..cards.service import find_card, write_primary_branch
 from ..projects.service import resolve
 from .events import MODULE
 from .models import BRANCH_STATUSES, BranchRow
@@ -36,7 +35,9 @@ async def link(
     """Record that a card is worked on in a branch (docs/07 naming).
 
     Stacked branches say so through `base`; the first link for a card becomes
-    its primary branch (`cards.branch`), which is what `done` later checks.
+    its primary branch (`cards.branch`), which is what `done` later checks. The pointer
+    is the cards module's column, so the write is `write_primary_branch`'s — this module
+    only owns the ledger rows and their audit (docs/09's one write path).
     """
 
     card = await find_card(conn, card_ref)
@@ -55,8 +56,7 @@ async def link(
     if await find(conn, card_id=card.id, branch=branch) is not None:
         raise reject(CONFLICT, f"branch {branch} is already linked to {card.key}")
     row = await insert_branch(conn, card_id=card.id, branch=branch, base=chosen_base, status="open")
-    if card.branch is None:
-        await write_fields(conn, card.id, {"branch": branch})
+    await write_primary_branch(conn, card_ref=card_ref, branch=branch)
     await publish(
         conn,
         module=MODULE,

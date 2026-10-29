@@ -11,7 +11,7 @@ import asyncio
 
 from fastapi.testclient import TestClient
 from kabanai.core.db import readonly
-from kabanai.main import REFUSAL_STATUS, app
+from kabanai.main import REFUSAL_STATUS, create_app
 from kabanai.modules.cards.service import find_card
 
 
@@ -19,11 +19,24 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def served() -> TestClient:
+    """A TestClient over its own server instance, so its door is its own too.
+
+    docs/09 builds one MCP door per server instance, and the door's session manager
+    `run()` is one-shot per door: a test that entered a server's lifespan cannot enter
+    another test's over the same door. These tests start servers, so each asks for a
+    fresh pair instead of reusing the module instance `kabanai.main` carries for uvicorn.
+    """
+
+    application, _door = create_app()
+    return TestClient(application)
+
+
 def test_reads_answer_with_the_boards_own_names(played) -> None:
     """Every module's GET answers, and the shape carries ids the CLI handed out."""
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
-    with TestClient(app) as client:
+    with served() as client:
         projects = client.get("/projects", headers=bearer(tokens["kaban"])).json()
         assert {row["name"] for row in projects} == {"kaban", "kild"}
         assert len({row["id"] for row in projects}) == len(projects)
@@ -52,7 +65,7 @@ def test_a_refusal_carries_the_service_code_and_the_docs06_body(played) -> None:
     """No route softens a check: same code, same shape, same status, every path."""
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
-    with TestClient(app) as client:
+    with served() as client:
         table = (
             ("/cards/KLD-1", tokens["kaban"], "SCOPE_DENIED"),
             ("/projects/kild/cards", tokens["kaban"], "SCOPE_DENIED"),
@@ -78,7 +91,7 @@ def test_the_audit_feed_pages_by_cursor(played) -> None:
     """`after` is the events-id cursor docs/03 names: no row lost, none repeated."""
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
-    with TestClient(app) as client:
+    with served() as client:
         rows = client.get("/projects/kaban/events", headers=bearer(tokens["kaban"])).json()
         assert [row["id"] for row in rows] == sorted({row["id"] for row in rows})
         assert len(rows) >= 4
@@ -99,7 +112,7 @@ def test_one_service_layer_behind_both_doors(played) -> None:
             return (await find_card(conn, "KBN-1")).model_dump(mode="json")
 
     def over_wire() -> dict[str, object]:
-        with TestClient(app) as client:
+        with served() as client:
             return client.get("/cards/KBN-1", headers=bearer(played["tokens"]["kaban"])).json()
 
     assert over_wire() == asyncio.run(over_service()), "the transport reshaped the row"

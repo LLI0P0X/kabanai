@@ -35,6 +35,7 @@ from ...core.errors import (
 from ...core.limits import require_chars, require_tokens, require_words
 from ...core.tokens import hash_token
 from ...events.bus import publish
+from ..actors.repo import find_actor
 from ..actors.service import actor as actor_row
 from ..actors.service import level_of, role_of
 from ..attempts.models import AttemptRow
@@ -55,8 +56,10 @@ from .models import (
     PRIORITY_MAX,
     PRIORITY_MIN,
     RISK_LEVELS,
+    SPIKE_LABEL,
     STAGE_DEFAULT,
     STAGES,
+    UNLINK_TYPES,
     CardRow,
     LinkRow,
 )
@@ -68,6 +71,8 @@ from .repo import (
     links_of,
     list_cards,
     open_ids,
+    touch,
+    who_linked,
     write_fields,
 )
 
@@ -83,11 +88,19 @@ LEGAL_MOVES: Mapping[str, frozenset[str]] = {
     "done": frozenset(),
 }
 
+#: docs/06's `update_card` whitelist, read narrowly: the L1 row names
+#: `context_pointers, labels` and the L2 row names the spec fields
+#: `title_en, description_en, acceptance, verification, docs_notes, priority,
+#: min_level (up only), branch` — nothing else. `domain` and `i18n` are **not**
+#: among them, so they are not editable here: a card's domain is the router's
+#: decision (docs/07) and its translations are the job queue's output (past M1),
+#: and an agent that could rewrite either could move work out of the domain it
+#: was picked for. `repo.py` keeps them in `WRITABLE` because those columns *are*
+#: written — by the services that own those decisions, not by this whitelist.
 UPDATABLE = frozenset(
     {
         "title_en",
         "description_en",
-        "i18n",
         "acceptance",
         "verification",
         "context_pointers",
@@ -95,7 +108,6 @@ UPDATABLE = frozenset(
         "labels",
         "priority",
         "min_level",
-        "domain",
         "branch",
     }
 )
@@ -479,8 +491,62 @@ async def flag(
     return await find_card(conn, card.id)
 
 
+async def _closed_cycle(conn, *, blocked_from: str, blocked_to: str) -> list[str]:
+    """A `blocked_by` path that already runs from `blocked_from` to `blocked_to`.
+
+    Adding a `blocked_by` link back the other way (`blocked_to -> blocked_from`) would put
+    every card on that path in a cycle: each is blocked by a card that is blocked by it, so
+    none of them can ever become pickable and none can reach `done`. docs/06:127 makes that
+    a refusal written before the link lands, "not patched later", and names the code —
+    `CONFLICT`, the same as the self-link, the duplicate and the cross-project pair.
+    Breadth-first, so the refusal names the shortest cycle rather than any walk.
+    """
+
+    paths: list[list[str]] = [[blocked_from]]
+    seen: set[str] = {blocked_from}
+    index = 0
+    while index < len(paths):
+        path = paths[index]
+        index += 1
+        for row in await links_of(conn, card_id=path[-1], type="blocked_by"):
+            if row.to_card == blocked_to:
+                return [*path, blocked_to]
+            if row.to_card not in seen:
+                seen.add(row.to_card)
+                paths.append([*path, row.to_card])
+    return []
+
+
+async def write_primary_branch(
+    conn,
+    *,
+    card_ref: str,
+    branch: str,
+) -> None:
+    """docs/03's `branch` column: the card's **primary** branch, first link wins.
+
+    The pointer is the cards module's own column, so this is the half that owns the write
+    — the git ledger asks for it and never reaches into `cards.repo` (docs/09's one write
+    path: cross-module reads are fine, cross-module writes are not). docs/07 makes the
+    first link the primary one, so a card that already carries a pointer keeps it: a
+    second, stacked link is a ledger fact, not a re-pointing of the card.
+    """
+
+    card = await find_card(conn, card_ref)
+    if card.branch is not None:
+        return
+    await write_fields(conn, card.id, {"branch": branch})
+
+
 async def link(conn, *, from_ref: str, to_ref: str, type: str, actor_id: str) -> LinkRow:
-    """Blocked is a link, not a flag (docs/02)."""
+    """Blocked is a link, not a flag (docs/02), and the graph rules are docs/06:127's.
+
+    Four refusals answer `CONFLICT` before the row is written — a self-link, a duplicate
+    of a link already recorded, a pair from two projects (cross-project blocking is docs/10
+    candidate territory, not a link this project can carry), and a `blocked_by` link that
+    would close a cycle. One code for all four because docs/06 says why: a graph that lets
+    those in has no legal move left on the cards inside it.
+    """
 
     source = await find_card(conn, from_ref)
     target = await find_card(conn, to_ref)
@@ -491,11 +557,27 @@ async def link(conn, *, from_ref: str, to_ref: str, type: str, actor_id: str) ->
             legal=sorted(LINK_TYPES),
         )
     if source.id == target.id:
-        raise reject(CONFLICT, "a card cannot link to itself")
+        raise reject(CONFLICT, f"{source.key} cannot link to itself")
+    if source.project_id != target.project_id:
+        raise reject(
+            CONFLICT,
+            f"{source.key} and {target.key} belong to different projects",
+            details={"from_project": source.project_id, "to_project": target.project_id},
+        )
     for existing in await links_of(conn, card_id=source.id, type=type):
         if existing.to_card == target.id:
             raise reject(CONFLICT, f"{source.key} already links to {target.key}")
+    if type == "blocked_by":
+        cycle = await _closed_cycle(conn, blocked_from=target.id, blocked_to=source.id)
+        if cycle:
+            names = [(await find_card(conn, ref)).key for ref in cycle]
+            raise reject(
+                CONFLICT,
+                f"linking {source.key} to {target.key} closes a blocked_by cycle",
+                details={"cycle": names},
+            )
     row = await insert_link(conn, from_card=source.id, to_card=target.id, type=type)
+    await touch(conn, card_id=source.id)
     await publish(
         conn,
         module=MODULE,
@@ -508,19 +590,83 @@ async def link(conn, *, from_ref: str, to_ref: str, type: str, actor_id: str) ->
     return row
 
 
-async def unlink(conn, *, from_ref: str, to_ref: str, type: str, actor_id: str) -> None:
+async def unlink(
+    conn,
+    *,
+    from_ref: str,
+    to_ref: str,
+    type: str,
+    actor_id: str,
+    reason: str | None = None,
+) -> LinkRow:
+    """A link is a row, so undoing one is a delete — and nothing else (docs/03:286-288).
+
+    The delete, the `card.unlinked` audit row and the `cards.updated_at` bump land in one
+    transaction. docs/02 says the un-doing "touches no other table", so no stage, no flag
+    and no attempt moves here: a card that was parked by the `env` failure class becomes
+    pickable because the graph changed, not because anything was edited around it.
+
+    Four refusals, each named. A type the signature does not carry (`ILLEGAL_MOVE` naming
+    `blocked_by`): docs/06's row and docs/02:47 both type the argument, so undoing a
+    `parent`/`relates`/`split_from` row belongs to the splitting machinery that ships at
+    M2 (docs/10), not to a tool that can delete a row nothing writes yet. A pair from two
+    projects (`CONFLICT`, the same rule `link` enforces, so an undo cannot be used to
+    launder a link out of a foreign pair). A link the board does not carry (`ILLEGAL_MOVE`
+    with what this card actually records — answering success for an undo of nothing would
+    be a lie the next query cannot undo). And, for an agent, a link the bearer did not
+    write (`LEVEL_REQUIRED`: docs/06's level column and docs/02:47 make "a link the bearer
+    itself created" the L1 rule and everything else a human act). Authorship comes from
+    `who_linked` — `card_links` has no creator column, so the audit row that landed with
+    the link is that fact — and the refusal carries the author's **name**, because the
+    caller's next move is to ask that human by name.
+    """
+
     source = await find_card(conn, from_ref)
     target = await find_card(conn, to_ref)
+    if type not in UNLINK_TYPES:
+        raise reject(
+            ILLEGAL_MOVE,
+            f"unlink_card removes a blocked_by link: a {type} link is written by the"
+            " splitting machinery that ships at M2 (docs/10)",
+            legal=sorted(UNLINK_TYPES),
+        )
+    if source.project_id != target.project_id:
+        raise reject(
+            CONFLICT,
+            f"{source.key} and {target.key} belong to different projects",
+            details={"from_project": source.project_id, "to_project": target.project_id},
+        )
+    recorded = [row for row in await links_of(conn, card_id=source.id) if row.to_card == target.id]
+    if type not in [row.type for row in recorded]:
+        raise reject(
+            ILLEGAL_MOVE,
+            f"{source.key} carries no {type} link to {target.key} to remove",
+            details={"recorded_from_this_card": sorted(row.type for row in recorded)},
+        )
+    mover_level = await agent_level(conn, project_id=source.project_id, actor_id=actor_id)
+    if mover_level is not None:
+        author = await who_linked(conn, from_card=source.id, to_card=target.id, type=type)
+        if author != actor_id:
+            written = await find_actor(conn, author) if author is not None else None
+            raise reject(
+                LEVEL_REQUIRED,
+                f"an agent may remove only the links it created: {source.key}'s {type} link"
+                f" to {target.key} was written by someone else",
+                details={"written_by": written.name if written is not None else "nobody"},
+            )
+    removed = next(row for row in recorded if row.type == type)
     await delete_link(conn, from_card=source.id, to_card=target.id, type=type)
+    await touch(conn, card_id=source.id)
     await publish(
         conn,
         module=MODULE,
-        type="card.linked",
+        type="card.unlinked",
         project_id=source.project_id,
         card_id=source.id,
         actor_id=actor_id,
-        payload={"type": type, "to_card": target.id},
+        payload={"type": type, "to_card": target.id, "reason": reason},
     )
+    return removed
 
 
 async def comment(conn, *, card_ref: str, actor_id: str, text: str) -> CardRow:
@@ -770,10 +916,20 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
                 "a human reviewer must be a maintainer or an owner of the project",
             )
     if to_stage == "done":
-        merged = [row for row in await branch_rows(conn, card_id=card.id) if row.status == "merged"]
+        # docs/02: `done` reads the **ledger** of reported branch state, never a
+        # repository — the column that says the state is `status`, and the report is the
+        # caller's own act (docs/07: what stops a bad merge at M1 is review plus a human,
+        # not this gate). The one exception is docs/04's `spike` label: for it the gate
+        # reads "no branch row recorded at all", because a spike is research that needs no
+        # branch and its output is a comment or a document. The exemption is conditioned on
+        # "no row": a `spike` card that *did* register a branch is held to the normal rule —
+        # the label exempts the branch, not the reporting (docs/02, verbatim) — so a spike
+        # with an `open` report still cannot be done.
+        rows = list(await branch_rows(conn, card_id=card.id))
+        merged = [row for row in rows if row.status == "merged"]
         if card.branch is not None:
             merged = [row for row in merged if row.branch == card.branch]
-        if not merged:
+        if not merged and not (SPIKE_LABEL in json.loads(card.labels) and not rows):
             raise reject(
                 ILLEGAL_MOVE,
                 f"{card.key} cannot be done: the ledger records no merged branch for it",

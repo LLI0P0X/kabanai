@@ -16,6 +16,7 @@ EMITS = frozenset(
         "card.flagged",
         "card.escalated",
         "card.linked",
+        "card.unlinked",
         "comment.added",
     }
 )

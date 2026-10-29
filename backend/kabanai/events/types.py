@@ -93,6 +93,19 @@ class _CardLinked(BaseModel):
     to_card: StrictStr
 
 
+class _CardUnlinked(BaseModel):
+    """The undo of `_CardLinked` (docs/03: a link is a row, deleting it writes this).
+
+    `reason` is what the caller was asked for (docs/06's `unlink_card` signature); it is
+    optional because the shape has to fit an undo a human did on their own, where nothing
+    but the delete was demanded.
+    """
+
+    type: StrictStr
+    to_card: StrictStr
+    reason: StrictStr | None = None
+
+
 class _CommentAdded(BaseModel):
     text: StrictStr
 
@@ -185,6 +198,7 @@ _REGISTRATION: tuple[tuple[str, str, Any], ...] = (
     ("card.flagged", "cards", _CardFlagged),
     ("card.escalated", "cards", _CardEscalated),
     ("card.linked", "cards", _CardLinked),
+    ("card.unlinked", "cards", _CardUnlinked),
     ("comment.added", "cards", _CommentAdded),
     ("attempt.started", "attempts", _AttemptStarted),
     ("attempt.completed", "attempts", _AttemptCompleted),

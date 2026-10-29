@@ -2,7 +2,7 @@
 
 Three tiers, all against a real board, a real bearer and a real MCP client:
 
-* discovery — the door offers the whole docs/06 table, in its order: the 16 tools
+* discovery — the door offers the whole docs/06 table, in its order: the 17 tools
   M1 builds, the four declared boundaries installed alongside them since KBN-7 and
   answering the named refusal (tests/test_boundary_tools.py reads those refusals),
   and the amended rows' argument shapes are what the client reads back as a schema;
@@ -37,7 +37,7 @@ from kabanai.modules.cards.service import find_card, list_rows, payload, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-#: docs/06's whole table, in the doc's own order: the 16 tools M1 builds and the
+#: docs/06's whole table, in the doc's own order: the 17 tools M1 builds and the
 #: four declared boundaries KBN-7 installs beside them, so a client discovers the
 #: gap instead of guessing that a missing tool is a bug.
 DOCS06_TABLE = [
@@ -55,6 +55,7 @@ DOCS06_TABLE = [
     "post_debrief",
     "add_comment",
     "flag_card",
+    "unlink_card",
     "create_subtask",
     "split_card",
     "link_branch",

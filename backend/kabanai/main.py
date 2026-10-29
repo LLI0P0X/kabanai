@@ -4,8 +4,17 @@ Nothing here holds a rule — writes go through module services, refusals are ra
 by them and rendered once. What belongs to the composition root is the wiring the
 design names: the five module REST routers, the event feed and its SSE form (docs/09:
 "the event row doubles as the SSE outbox"), the one refusal shape every transport
-shares, and the lease housekeeping task (docs/09: an asyncio task on `housekeeping.tick_s`,
-no external cron). The static frontend mount is M3 and is not built at M0/M1.
+shares, the lease housekeeping task (docs/09: an asyncio task on `housekeeping.tick_s`,
+no external cron), and the MCP door's mount.
+
+The app is a **factory**, not a module-level object, because docs/09 says one MCP
+door per server instance and the SDK's session-manager `run()` is one-shot per door:
+a module-level app would hand the same door to uvicorn and to every test. `create_app()`
+builds an app and its door together and returns both; the module-level `app` is one
+instance per import, which is what uvicorn (`kabanai.main:app`) wants, and a test that
+needs its own server calls `create_app()` again.
+
+The static frontend mount is M3 and is not built at M0/M1.
 """
 
 from __future__ import annotations
@@ -16,7 +25,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Header, Request
+from fastapi import APIRouter, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
@@ -25,6 +34,7 @@ from .core.db import readonly, transaction
 from .core.errors import Rejected, refusal
 from .core.tokens import bearer_presentation
 from .events.bus import EventRow, feed, subscribe, unsubscribe
+from .mcp import Door
 from .modules.actors.router import router as actors_router
 from .modules.actors.service import authenticate
 from .modules.attempts.router import router as attempts_router
@@ -63,40 +73,13 @@ async def housekeeping() -> None:
             return
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncGenerator[Mapping[str, Any]]:
-    """Start the housekeeping task; stop it when the server stops.
-
-    The yielded mapping is Starlette's startup state: nothing extra is handed out
-    at M0/M1, so it is empty rather than absent (the protocol asks for a mapping).
-    """
-
-    task = asyncio.create_task(housekeeping())
-    try:
-        yield {}
-    finally:
-        task.cancel()
+#: The event feed and its SSE form belong to the composition root, not to a module
+#: service (docs/09: "the event row doubles as the SSE outbox"), so they ride a router
+#: of their own that every instance `create_app()` builds includes.
+feed_router = APIRouter(tags=["events"])
 
 
-app = FastAPI(
-    title="kabanai",
-    description="Board server: REST transports over the same service layer MCP tools use.",
-    lifespan=lifespan,
-)
-
-app.add_exception_handler(Rejected, render_refusal)
-
-for module_router in (
-    projects_router,
-    actors_router,
-    cards_router,
-    attempts_router,
-    gitops_router,
-):
-    app.include_router(module_router)
-
-
-@app.get("/projects/{ref}/events")
+@feed_router.get("/projects/{ref}/events")
 async def event_feed(
     ref: str,
     authorization: str = Header(...),
@@ -112,7 +95,7 @@ async def event_feed(
         return [row.model_dump(mode="json") for row in rows]
 
 
-@app.get("/projects/{ref}/events/stream")
+@feed_router.get("/projects/{ref}/events/stream")
 async def event_stream(
     ref: str,
     authorization: str = Header(...),
@@ -159,3 +142,65 @@ async def _outbox(
             yield _sse(row)
     finally:
         unsubscribe(queue)
+
+
+def create_app() -> tuple[FastAPI, Door]:
+    """Build one server instance and the MCP door it owns (docs/09 `main.py`).
+
+    The door is constructed here, not module-level and shared: its session manager's
+    `run()` is one-shot per instance (*verified against `mcp` 2.3.0), so an app that
+    reused a door would be a second server that cannot start — and several boards do
+    run over this code at once: uvicorn, this module's instance, one test per board
+    file. A server and its door are therefore built and returned as a pair.
+
+    The parent's lifespan is where the door's session manager is entered: Starlette
+    does not run a mounted sub-app's own lifespan (*verified), and the housekeeping
+    task and the door start and stop together — a server that stopped serving stopped
+    sweeping leases, and a door whose generator dies takes the app down with it.
+    """
+
+    door = Door()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[Mapping[str, Any]]:
+        """Start the housekeeping task and the door; stop both when the server stops.
+
+        The yielded mapping is Starlette's startup state: nothing extra is handed out
+        at M0/M1, so it is empty rather than absent (the protocol asks for a mapping).
+        """
+
+        task = asyncio.create_task(housekeeping())
+        try:
+            async with door.manager.run():
+                yield {}
+        finally:
+            task.cancel()
+
+    application = FastAPI(
+        title="kabanai",
+        description="Board server: REST transports over the same service layer MCP tools use.",
+        lifespan=lifespan,
+    )
+    application.add_exception_handler(Rejected, render_refusal)
+    for module_router in (
+        projects_router,
+        actors_router,
+        cards_router,
+        attempts_router,
+        gitops_router,
+        feed_router,
+    ):
+        application.include_router(module_router)
+
+    # The mount goes last, and at `/`: the door answers the whole configured
+    # `serving.mcp_path` inside its own ASGI app (docs/09, recipe §3), and Starlette
+    # tries routes in the order they were added — a catch-all ahead of the REST
+    # routers would swallow them instead of falling through to the door.
+    application.mount("/", door.app, name="mcp")
+    return application, door
+
+
+#: One instance per import of this module: what uvicorn (`kabanai.main:app`) and the
+#: SSE test want. A test that needs its own server calls `create_app()` — the door
+#: this pair carries can be started exactly once.
+app, board_door = create_app()

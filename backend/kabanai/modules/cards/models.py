@@ -94,9 +94,19 @@ PRIORITY_DEFAULT = 2
 MIN_LEVEL_DEFAULT = 1
 STAGE_DEFAULT = "backlog"
 LINK_TYPES: frozenset[str] = frozenset({"blocked_by", "parent", "relates", "split_from"})
+#: docs/06's `unlink_card` row and docs/02:47 name one type in the signature
+#: (`{card_key, type: blocked_by, to_card_key, reason}`), and `blocked_by` is the only
+#: link the board derives a stage from — the row the `env` failure class writes without
+#: asking anyone, and the undo docs/10 owes in the same milestone. The other three types
+#: carry `split_card`/`create_subtask`, which ship at M2, so their undo ships with them:
+#: `unlink_card` refuses them rather than offering a delete for rows nothing writes yet.
+UNLINK_TYPES: frozenset[str] = frozenset({"blocked_by"})
 FLAG_KEYS: frozenset[str] = frozenset({"needs_human", "risk", "suggest_split"})
 RISK_LEVELS: frozenset[str] = frozenset({"low", "medium", "high"})
 FLAG_VALUE_KEYS: frozenset[str] = FLAG_KEYS | {"blocked_by"}
+#: docs/04's `spike`: research, needs no branch, its output is a comment or a document.
+#: The `done` gate reads the label instead of demanding a merged branch row (docs/02).
+SPIKE_LABEL = "spike"
 
 
 class CardRow(BaseModel):

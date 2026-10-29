@@ -4,9 +4,10 @@ Every clause below is the text of docs/03-data-model.md, in the documented
 order: 14 tables with the multi-user / multi-project columns (`workspaces`,
 `projects`, `actors`, `humans`, `agents`, `project_members`, `api_tokens`), the
 external job queue (`translation_jobs`), the branch ledger (`card_branches`),
-the event bus (`events`, `INTEGER PRIMARY KEY AUTOINCREMENT`) and the four
-query indexes. Nothing is "added later" — a later revision that adds a column
-to a table this one could have carried is a defect.
+the event bus (`events`, `INTEGER PRIMARY KEY AUTOINCREMENT`) and the six
+query indexes docs/03 names (`idx_events_project`, `idx_events_card`, `idx_cards_queue`,
+`idx_cards_assignee`, `idx_attempts_card`, `idx_links_to`). Nothing is "added later" —
+a later revision that adds a column to a table this one could have carried is a defect.
 
 Downgrade drops tables newest-first so the foreign-key graph unwinds cleanly;
 `PRAGMA journal_mode = WAL` is a property of the file, not of the schema, so

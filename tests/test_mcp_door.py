@@ -8,7 +8,11 @@ Both tiers run against the real board file the `played` fixture walked, with a t
   usable", which the SDK turns into `401 invalid_token`);
 * the wire — a real MCP client over ASGI into a door of its own, so the bearer is
   checked by the SDK stack before the handler runs and `whoami` answers byte-for-byte
-  the dict the service produced: the same call REST's `GET /whoami` makes.
+  the dict the service produced: the same call REST's `GET /whoami` makes;
+* the mount — the same client driven through the **assembled** app `create_app()`
+  returns (docs/09: the parent mounts the door at `/` and the parent's lifespan enters
+  its `run()`), which is what KBN-10 owes: an MCP path that works only while a test
+  holds the door object is not a door the server serves.
 
 A bearer the door cannot map is refused before any handler runs, so it never reaches
 the service layer at all — and a bearer that maps to an actor but not to the project
@@ -25,7 +29,9 @@ import json
 import httpx2
 from kabanai.core.config import resolve_system_settings
 from kabanai.core.db import readonly
+from kabanai.main import create_app
 from kabanai.mcp import Door
+from kabanai.mcp.tools import TOOLS
 from kabanai.mcp.verifier import BoardVerifier
 from kabanai.modules.actors.repo import find_token
 from kabanai.modules.actors.service import authenticate, present
@@ -123,3 +129,74 @@ async def test_no_bearer_at_all_is_a_refusal_not_a_crash(played) -> None:
     async with Client(Door().server, raise_exceptions=True) as client:
         body = (await client.call_tool("whoami", {})).structured_content
     assert body["error"]["code"] == "UNKNOWN_TOKEN"
+
+
+async def test_the_assembled_app_serves_the_door_it_mounts(played) -> None:
+    """The MCP path answers through the app the server is, not a test's own door.
+
+    KBN-1 reported `merged` for a commit main does not carry, and main mounts no door at
+    all: an MCP path only reachable by a door a test built is not a path the board serves.
+    The lifespan entered here is the **app's** — Starlette does not run a mounted sub-app's
+    own (docs/09, recipe §3, both *verified*), so this test also proves the mount starts
+    the door's session manager instead of leaving it dead at the first request.
+    """
+
+    tokens: dict[str, str] = played["tokens"]
+    application, door = create_app()
+    origin = resolve_system_settings().serving.origin
+    http = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=application),
+        base_url=origin,
+        headers={"Authorization": f"Bearer {tokens['kild']}"},
+    )
+    async with (
+        application.router.lifespan_context(application),
+        Client(
+            streamable_http_client(f"{origin}{door.path}", http_client=http),
+            raise_exceptions=True,
+        ) as client,
+    ):
+        listed = await client.list_tools()
+        assert {tool.name for tool in listed.tools} == {
+            handler.__name__ for handler in TOOLS
+        }, "the mounted door lost a tool or invented one"
+        over_mount = (await client.call_tool("whoami", {})).structured_content
+        rest = await http.get("/whoami")
+    assert rest.status_code == 200, "the mount swallowed a REST route"
+    async with readonly() as conn:
+        over_service = await present(conn, presentation=tokens["kild"])
+    assert over_mount == over_service, "the mounted door reshaped the presentation"
+    assert rest.json() == over_service, "the mounted door shadowed the REST door's answer"
+
+
+async def test_the_mount_carries_the_doors_own_refusal(played) -> None:
+    """Auth runs behind the mount, before any handler and before any board read."""
+
+    application, door = create_app()
+    origin = resolve_system_settings().serving.origin
+    http = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=application),
+        base_url=origin,
+        headers={"Authorization": "Bearer not-a-token"},
+    )
+    async with application.router.lifespan_context(application):
+        answer = await http.post(
+            f"{origin}{door.path}",
+            json={"jsonrpc": "2.0", "id": "probe-1", "method": "probe"},
+            headers={"Accept": "application/json"},
+        )
+        assert answer.status_code == 401, "the door behind the mount answered otherwise"
+        assert "invalid_token" in answer.text, "the app invented its own answer"
+
+        # What a client sees of that 401 through the mount: the SDK's MCPError, wrapped in
+        # nested ExceptionGroups (recipe §4) — read with `except*`, and no tool body.
+        reached: list[object] = []
+        try:
+            async with Client(
+                streamable_http_client(f"{origin}{door.path}", http_client=http),
+                raise_exceptions=True,
+            ) as client:
+                reached = [(await client.call_tool("whoami", {})).structured_content]
+        except* MCPError:
+            pass
+        assert reached == [], "a bearer that maps to nobody reached a handler anyway"

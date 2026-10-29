@@ -15,7 +15,7 @@ docs name as the contract.
 `TOOLS` is the registry the door installs, in the order of the docs/06 table. The four
 declared boundaries of that table (`create_subtask`, `split_card`, `record_review`,
 `request_merge`) are installed as well, so a client discovers the boundary instead of
-guessing that a missing tool is a bug: 16 tools act and 4 answer the named refusal
+guessing that a missing tool is a bug: 17 tools act and 4 answer the named refusal
 without reading the board.
 """
 
@@ -33,7 +33,7 @@ from ..modules.attempts.service import claim, complete, find_attempt, history
 from ..modules.attempts.service import heartbeat as touch_lease
 from ..modules.attempts.service import next_task as pick_next
 from ..modules.attempts.service import post_debrief as file_debrief
-from ..modules.cards.service import comment, find_card, flag, list_rows, payload, raw
+from ..modules.cards.service import comment, find_card, flag, list_rows, payload, raw, unlink
 from ..modules.cards.service import move as move_card
 from ..modules.cards.service import update as write_fields_through
 from ..modules.gitops.service import link as link_branch_of
@@ -431,6 +431,50 @@ async def flag_card(
         return refusal(exc)
 
 
+async def unlink_card(
+    card_key: str,
+    type: str,
+    to_card_key: str,
+    reason: str,
+) -> dict[str, object]:
+    """docs/06 `unlink_card`: undo one `card_links` row, and nothing else.
+
+    The undo exists in M1 for one reason the docs name twice: the `env` failure class
+    writes a `blocked_by` link to an `infra-fix` card without asking anyone, so a link
+    nobody can remove parks a card forever. `cards.service.unlink` owns the checks and
+    the delete; this handler only names the caller, because docs/06's level row is
+    "1 (a link the bearer itself created); human for any" and the author is an audit
+    fact the service reads, not something the caller may claim.
+
+    The tool's `type` is required rather than defaulted, and `reason` too: docs/06 marks
+    optional arguments with `?`, and neither carries one here — an undo whose reason the
+    caller did not state is a row the feed cannot explain later. The argument is passed
+    through untouched: docs/06 types it `blocked_by`, and `cards.service.unlink` refuses
+    anything outside that signature, so the tool advertises four names rather than four
+    kinds of link.
+    """
+
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            removed = await unlink(
+                conn,
+                from_ref=card_key,
+                to_ref=to_card_key,
+                type=type,
+                actor_id=actor,
+                reason=reason,
+            )
+            source = await find_card(conn, card_key)
+            target = await find_card(conn, to_card_key)
+            return {
+                "key": source.key,
+                "unlinked": {"type": removed.type, "to_key": target.key},
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
 async def link_branch(card_key: str, branch: str, base: str) -> dict[str, object]:
     """docs/06 `link_branch`: the ledger learns where this card is worked on.
 
@@ -558,7 +602,7 @@ async def request_merge(card_key: str) -> dict[str, object]:
     return _boundary("request_merge", "M2")
 
 
-#: docs/06's table, all 20 rows in the doc's order: 16 act, 4 declare a boundary.
+#: docs/06's table, all 21 rows in the doc's order: 17 act, 4 declare a boundary.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
@@ -574,6 +618,7 @@ TOOLS: list[Callable[..., object]] = [
     post_debrief,
     add_comment,
     flag_card,
+    unlink_card,
     create_subtask,
     split_card,
     link_branch,

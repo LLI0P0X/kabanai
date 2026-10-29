@@ -15,12 +15,19 @@ from pydantic import BaseModel
 
 
 class RejectionCode(StrEnum):
-    """The refusal codes of docs/06 plus the ones this build had to add.
+    """Every code docs/06 names, and nothing else.
 
-    Docs listed: NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED,
-    NOT_LEASE_HOLDER, STALE_LEASE, UNKNOWN_CARD, BUDGET, NOT_IMPLEMENTED.
-    Added (docs/06 has no name for them): UNKNOWN_ATTEMPT, UNKNOWN_TOKEN,
-    UNKNOWN_PROJECT, UNKNOWN_ACTOR, ROLE_REQUIRED, SCOPE_DENIED, CONFLICT.
+    The Conventions section lists eight codes the board's own rules answer
+    (`NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER,
+    STALE_LEASE, UNKNOWN_CARD, BUDGET`), then "the ones the transports need to
+    name an id rather than guess" — `UNKNOWN_ATTEMPT`, `UNKNOWN_ACTOR`,
+    `UNKNOWN_PROJECT`, `UNKNOWN_TOKEN`, `SCOPE_DENIED`, `ROLE_REQUIRED`,
+    `CONFLICT`. `NOT_IMPLEMENTED` comes from the tool table's declared-boundary
+    rows, which name it as their answer. Nothing here was invented on this side
+    of the wire. docs/06 also reserves `NO_JOB` for the job services and says
+    nothing answers it today, so it stays out of this enum until those routes
+    exist — an answer that fits nothing in this list is a refusal without a code,
+    and that is a bug worth naming, not a code to coin quietly.
     """
 
     NO_TASK = "NO_TASK"
