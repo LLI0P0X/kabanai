@@ -53,10 +53,10 @@ winner.
 
 ## M2 — Refinement, review, branching
 
-**The runner wrapper lands here** (05 contract): driver spawn, clone cache
-+ worktrees, push + state reporting, guaranteed closure with fallback
-debrief — replacing the trust-based MVP git model; `request_merge` grants
-are wrapper-executed.
+**The runner wrapper lands here** (05 contract): driver spawn, clone cache +
+worktrees, push + state reporting, guaranteed closure with fallback debrief —
+replacing the trust-based MVP git model; `request_merge` grants are
+wrapper-executed.
 `split_card`/`create_subtask`, branch-creation policy (who may create,
 naming, stacked bases — `link_branch` itself ships at M1), stacked
 branches, wrapper-executed merge (dependency-order check, branch cleanup,
