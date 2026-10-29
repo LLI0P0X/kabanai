@@ -55,6 +55,17 @@ the target language, dispatched once the English has settled. A developer agent
 usually knows English; that is a fact about the worker the board plans around,
 not something to work around by hand.
 
+A mirror translates **prose, not names**. An identifier, a setting key, a tool
+name, a stage, a status, a milestone label, a path, and a term of art the English
+itself treats as a term (`heartbeat`, `housekeeping`, `backstop`, `kill switch`,
+`health check`) stay in the source language exactly as the original writes them.
+The other direction is a defect as well: ordinary prose that keeps a
+source-language word where the source had an ordinary noun has not said what the
+source says. Both halves were settled by the board owner on 2026-10-29 and are
+written here so the next translator does not re-litigate them — and neither fix
+is ever an opinion of whoever last moved the English: it is a `docs-ru-sync`
+card's work, or the drift machinery's.
+
 The signal lives in the repository, because the board cannot see the repository
 (it holds no repos and runs no git, 07-git-integration). `docs/ru/TRANSLATION.md`
 lists every English original the Russian directory mirrors, with the SHA-256 of
