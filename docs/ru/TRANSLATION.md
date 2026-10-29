@@ -25,7 +25,7 @@ no column for it because there is no choice to make.
 | `docs/07-git-integration.md` | `24235661ad8f80d17213e8d65cf6f5a224c385029ea91e18a9d13bc332a792b9` | 2026-10-29 |
 | `docs/08-web-ui.md` | `bf9bb38da5ce0b10e8cec12a9bf28682adbef4cac84769d78c232673cf4053f8` | 2026-10-29 |
 | `docs/09-architecture.md` | `bf20060dab996014ce51eaf8aadfc96c49b07d95996e46705d5e4b85ca0b36fd` | 2026-10-29 |
-| `docs/10-roadmap.md` | `541167cc32e7eae297ca68a23a296c14281fd464c12e9236856bb91750f20e2d` | 2026-10-29 |
+| `docs/10-roadmap.md` | `c1f5827e6413f05b4d0592ddbf9b9c6ca4c31b3ac9f0aa3fdbbfe246b21fcf0e` | 2026-10-29 |
 
 ## Not mirrored, on purpose
 
