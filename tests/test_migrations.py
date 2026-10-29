@@ -4,7 +4,14 @@ docs/03 is the schema authority and M0 forbids anything "added later", so the
 expectations below are not hand-written column lists that could drift — they are
 parsed out of the docs' own ```sql block and compared with what the repo's real
 alembic env left in the SQLite file. A revision that dropped a column, or one that
-grew a second file, fails here; so does a Russian mirror whose SQL drifted.
+grew a second file, fails here.
+
+The mirror half used to live here as an assert over `docs/ru/03-data-model.md`,
+which made a developer's suite red over a file that developer is forbidden to
+edit. Comparing the two DDL blocks is the doc-drift checker's job now
+(`kabanai.tools.doc_drift`, KBN-12), and it compares them with the same
+extraction — which is why that extraction is imported from there instead of
+living here.
 """
 
 import asyncio
@@ -13,58 +20,14 @@ from pathlib import Path
 
 from alembic import command
 from kabanai.core.db import readonly
+from kabanai.tools.doc_drift import documented_columns, documented_indexes, sql_lines
 from sqlalchemy import inspect as sa_inspect
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REVISIONS = REPO_ROOT / "backend" / "kabanai" / "migrations" / "versions"
-#: The docs carry the DDL once each; EN is the wording authority, RU mirrors it.
+#: The docs carry the DDL once each; EN is the wording authority, and a mirror
+#: that lags it is reported by the checker rather than asserted here.
 SCHEMA_DOCS = REPO_ROOT / "docs" / "03-data-model.md"
-RU_SCHEMA_DOCS = REPO_ROOT / "docs" / "ru" / "03-data-model.md"
-#: Words a line may start with that name no column: the SQL wraps CHECK/UNIQUE/PRIMARY
-#: KEY clauses over several lines, and those continuations are not columns either.
-NOT_A_COLUMN = {"PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT", "ON", "AND"}
-
-
-def sql_lines(path: Path) -> list[str]:
-    """The single ```sql fenced block of a schema doc, line by line."""
-
-    lines = path.read_text(encoding="utf-8").splitlines()
-    start = lines.index("```sql")
-    end = lines.index("```", start + 1)
-    return lines[start + 1 : end]
-
-
-def documented_columns(sql: list[str]) -> dict[str, set[str]]:
-    """Table -> column names, exactly as the documented SQL names them."""
-
-    tables: dict[str, set[str]] = {}
-    current: str | None = None
-    for line in sql:
-        statement = line.split("--", 1)[0].strip()
-        if not statement:
-            continue
-        head, *rest = statement.split()
-        if head == "CREATE":
-            if rest[:1] == ["TABLE"]:
-                current = rest[1].removesuffix("(")
-                tables[current] = set()
-            continue  # CREATE INDEX: an index names no column
-        if statement.startswith(")"):
-            current = None
-            continue
-        if current and head not in NOT_A_COLUMN and head[0].islower():
-            tables[current].add(head)
-    return tables
-
-
-def documented_indexes(sql: list[str]) -> set[str]:
-    """Index names the documented SQL asks for (SQLite spells them the same way)."""
-
-    statements = [line.split("--", 1)[0].strip() for line in sql]
-    indexed = [
-        statement for statement in statements if statement.startswith("CREATE INDEX")
-    ]
-    return {statement.split()[2] for statement in indexed}
 
 
 def _first_drift(have: list[str], want: list[str]) -> int:
@@ -203,14 +166,6 @@ def test_downgrade_and_upgrade_round_trip(board_file, alembic_cfg) -> None:
     wanted = documented_columns(sql_lines(SCHEMA_DOCS))
     assert restored == set(wanted) | {"alembic_version"}
     assert indexes == documented_indexes(sql_lines(SCHEMA_DOCS))
-
-
-def test_the_russian_mirror_documents_the_same_schema() -> None:
-    """A mirrored doc that drifted in its SQL is a defect the brief forbids."""
-
-    assert documented_columns(sql_lines(RU_SCHEMA_DOCS)) == documented_columns(
-        sql_lines(SCHEMA_DOCS)
-    ), "docs/ru/03-data-model.md and docs/03-data-model.md name different schemas"
-    assert documented_indexes(sql_lines(RU_SCHEMA_DOCS)) == documented_indexes(
-        sql_lines(SCHEMA_DOCS)
-    )
+    # `test_doc_drift.py` keeps the mirror half of this coverage: the same two
+    # extractions, now reporting a DDL pair's difference instead of asserting it
+    # away over a directory a coder may not edit.

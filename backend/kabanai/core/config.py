@@ -170,6 +170,46 @@ class Serving(BaseModel):
     origin: str = "http://board.local"
 
 
+class DocDrift(BaseModel):
+    """The repository-side doc-drift checker (docs/09-external-work-services, KBN-12).
+
+    Read by `python -m kabanai.tools.doc_drift` and by nothing else: the checker
+    holds no database and edits nothing, so it sees only the system layer of the
+    chain (`kabanai.toml` + `KABANAI_*` env) plus these defaults — the
+    `projects.settings` layer belongs to the board, which cannot see the
+    repository at all (07-git-integration). The group therefore sits on
+    `SystemSettings`: a key whose only reader runs outside the server has no
+    per-project override to pretend at, and a per-project value the checker
+    could never read would be a silent fallback.
+
+    `card_*` are the parts of the `kabanai card add` invocation the checker
+    prints — the wiring docs/09 names as the user's job. `card_command` is how
+    that verb is reached from a shell here (this repo installs the entry point
+    into a uv environment, so the runner is part of the invocation, not a fact
+    the tool may assume). `card_project` and `card_actor` are refs the printed
+    command has to carry to be runnable at all (`card add` requires both); they
+    name board identities, so they are settings, never literals in the tool.
+    `card_description` is the text the machinery puts on the card it opens,
+    which is why it is a setting with `{items}`/`{manifest}`/`{checker}`
+    placeholders rather than a string in a module (same reasoning as
+    `guidance.infra_fix_title`).
+    """
+
+    model_config = CLOSED
+    manifest_path: str = "docs/ru/TRANSLATION.md"
+    card_command: str = "uv run kabanai card add"
+    card_project: str = "kabanai"
+    card_actor: str = "lliopox"
+    card_label: str = "docs-ru-sync"
+    card_min_level: int = 1
+    card_domain: str = "docs"
+    card_priority: int = 2
+    card_description: str = (
+        "{items} — read against {manifest} by the doc-drift checker; "
+        "re-check with {checker}."
+    )
+
+
 class Database(BaseModel):
     """Server-scoped: which store answers, and how long one may wait on it.
 
@@ -196,6 +236,7 @@ class SystemSettings(BaseModel):
     worker: Worker = Worker()
     serving: Serving = Serving()
     database: Database = Database()
+    doc_drift: DocDrift = DocDrift()
 
 
 def project_defaults() -> Mapping[str, Any]:

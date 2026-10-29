@@ -42,6 +42,10 @@ backend/kabanai/
   core/                    # db, config, ulid, token hashing (+ the
                            #   *presentation* of a bearer: actor, scopes,
                            #   level, role), errors, limits
+  tools/                   # repository-side readers: no tables, no repo, no
+                           #   service layer, never reachable from the server
+                           #   process, never a board verb (the mirror rules
+                           #   live under "External work services", below)
 worker/kabanai_worker/     # runner wrapper (05 contract), MCP client
 frontend/                  # React + TS
 ```
@@ -164,6 +168,23 @@ inventing a default there would refuse a person for a limit no doc names.
 The per-agent override is the `agents.config` column the filter reads; the
 control plane that **writes** that snapshot arrives at M2, so until then
 the system default is the effective cap of every agent.
+
+Repository-side constants, same mechanism and the same key/default/meaning form,
+but a **third scope**: the `doc_drift` group is read by a process that holds no
+database (`python -m kabanai.tools.doc_drift`, the mirror rules below), so the
+`projects.settings` layer of the chain is not reachable from it and a per-project
+value would be a default no reader exists to see. The group therefore sits on
+`SystemSettings`, which is what `SYSTEM_GROUPS` means for it: the system read keeps
+it, the project read cuts it, and both closed models still refuse an unknown key.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `doc_drift.manifest_path` | `docs/ru/TRANSLATION.md` | the ledger: its first table names what is mirrored, its second names what is deliberately not — the only exception list there is |
+| `doc_drift.card_command` | `uv run kabanai card add` | the invocation printed on drift; the runner is part of the string because how a shell reaches this verb is not the reader's to assume |
+| `doc_drift.card_project` / `card_actor` | `kabanai` / `lliopox` | refs the printed command must carry to be runnable at all (`card add` requires both); they name board identities, so they are settings rather than literals in the tool |
+| `doc_drift.card_label` | `docs-ru-sync` | the label the sync card is opened with, and the label a translation card is recognized by |
+| `doc_drift.card_min_level` / `card_domain` / `card_priority` | 1 / `docs` / 2 | what the opened card asks of a taker: re-translating prose is a level-1 job in the `docs` domain, so the sync card does not sit in a queue nobody can enter |
+| `doc_drift.card_description` | `{items} — read against {manifest} by the doc-drift checker; re-check with {checker}.` | the description the machinery hands the card it opens, with `{items}`/`{manifest}`/`{checker}` filled in — a setting for the same reason `guidance.*` is: no module holds a literal prompt string |
 
 ### Enforcement points
 
@@ -329,11 +350,26 @@ because the board cannot help otherwise: it holds no repositories and runs no gi
 as a matter of construction. The repository carries the signal instead — a
 manifest of English paths with the hash each mirror was translated from
 (`docs/ru/TRANSLATION.md` here), and a checker that reads the English side only
-and says which files are stale. **That checker is declared, not built**: until the
-card that builds it lands, the comparison is made by hand or by a hook, and the
-manifest is still honest because a stale row is a fact about a debt, not a claim
-that anything checked it. Opening
-the translation card from that fact is **the user's wiring, not a board feature**:
+and says which files are stale. **The checker is `kabanai.tools.doc_drift`** —
+`python -m kabanai.tools.doc_drift`, run from the repository root, and it lives
+under `tools/` rather than behind a board verb precisely because it makes no
+service-layer call and must never be reachable from the server process (the layout
+tree under "Modular monolith", above; 10-m0 keeps its verb set frozen). It answers
+each row `synced`, `drift` or
+`unrowed`; `unrowed` is the case the manifest states as a rule — "a new English
+doc under `docs/` needs a row here" — without naming a reader for it. The manifest
+is the only authority on what is mirrored **and** on what is deliberately not:
+its second table carries the exceptions with their reasons, so no exclusion list
+and no exclusion setting exists elsewhere. It also compares the fenced sql block
+of a mirrored pair by name — the check `tests/test_migrations.py` used to assert,
+which turned a developer's suite red over a file that developer is forbidden to
+edit — and there it **reports**, because a lagging mirror is the designed state.
+Drift is that report and not a gate: the process exits 0 whenever the pass
+completed, drifted or not, and non-zero only when the checker itself failed (no
+manifest, an unreadable manifest, a row it cannot parse). On drift it prints the
+one `kabanai card add` invocation that opens the sync card, and **never runs it** —
+a card is the board's to hold, the trigger is the repository's to pull. Opening the
+translation card from that fact is **the user's wiring, not a board feature**:
 a commit hook calling `kabanai card add` is enough, and a project that keeps docs
 in several languages sets that up or accepts stale mirrors as its own choice. What
 the board owns is the card machinery such a wiring would use (06-tools:
