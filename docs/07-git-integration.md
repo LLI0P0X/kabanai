@@ -124,8 +124,17 @@ consumer, never in-process (09-external-work) — is a post-M5 candidate
   takes this over at M2. Humans merge via plain git; the state still lands
   as a report (UI offers a "mark merged, sha" form for the manual case).
 - No squash — the attempt-attributed commits are the audit trail.
-- On the `merged` report: mark `card_branches`, resolve `blocked_by` links
-  pointing at the card (re-evaluate children eligibility).
+- On the `merged` report: mark `card_branches`. At M1 that is **all** it does.
+  Removing the `blocked_by` rows that point at the merged card is **M2
+  machinery**, owned by the wrapper-executed merge above — and no successor
+  waits for that removal, because eligibility is derived from the target's stage,
+  not from the row's presence (02-rules): the children are pickable the moment
+  the card is `done`. What the removal cleans up is dead edges.
+- A ledger row is not rewritten after the fact. When git disproves a `merged` row
+  on a card that is already `done`, the fix is a **new card with its own branch**
+  (02-rules): it carries the true report and the correction under review, while
+  the old row stays as the record of what was believed and acted on. Repairing
+  the old row instead destroys the audit trail this section exists to keep.
 
 ## Devops tasks
 

@@ -5,18 +5,29 @@ primary workers and humans are the escalation layer. Read the docs first —
 they are the source of truth and were written deliberately. This file is the
 handoff: what to build, in what order, and which rules are non-negotiable.
 
+Two files carry the rules, and the split is deliberate: **`CLAUDE.md` is the
+general working agreement of this repository** — it applies to whoever opens it,
+whatever the task — and **this file is the expanded brief for one milestone**.
+Where they overlap, `CLAUDE.md` states the standing rule and this file adds the
+detail of the current pass. That split is a temporary arrangement: it exists
+because a session's context is assembled by hand today, and it goes away once the
+board's own card payload (04) can carry the context a session needs. If you find
+the two in conflict, `CLAUDE.md` wins and the conflict is a defect to report.
+
 ## 0. How to work
 
 1. Read `CLAUDE.md` first — the standing working rules for this repo, including
-   the ban on reading or writing `docs/ru/`. Then, in this order: `README.md`,
-   `docs/01-overview.md`, `docs/02-lifecycle.md`, `docs/03-data-model.md`,
-   `docs/04-card-spec.md`, `docs/05-agents.md`, `docs/06-mcp-api.md`,
-   `docs/07-git-integration.md`, `docs/08-web-ui.md`, `docs/09-architecture.md`,
-   `docs/10-roadmap.md`. `docs/ru/*` are the maintainer's translation mirrors:
-   never read them for answers, never edit them. English is the authority; the
-   one RU coupling that is *tested* is the schema mirror in
-   `tests/test_migrations.py` — if your change makes it red, report it, do not
-   translate it yourself.
+   the rule that translation directories are not yours. Then, in this order:
+   `README.md`, `docs/01-overview.md`, `docs/02-lifecycle.md`,
+   `docs/03-data-model.md`, `docs/04-card-spec.md`, `docs/05-agents.md`,
+   `docs/06-mcp-api.md`, `docs/07-git-integration.md`, `docs/08-web-ui.md`,
+   `docs/09-architecture.md`, `docs/10-roadmap.md`. `docs/ru/*` are translation
+   mirrors carried by their own cards: never read them for answers, never edit
+   them. English is the authority. `docs/ru/TRANSLATION.md` is the ledger of
+   which English bytes each mirror was translated from — you may read the rule
+   written there, not the mirrors. The one RU coupling still machine-checked is
+   the schema mirror in `tests/test_migrations.py`; if a `docs/03` DDL change
+   makes it red you cannot fix it, so name it in your debrief (§7).
 2. **Docs win over your preferences.** If you disagree with a design decision,
    do not silently deviate: change the doc, then the code, in one commit, and
    say so. Never leave code and docs contradicting each other. When you amend a
@@ -347,12 +358,19 @@ Plus these manual checks:
   contradiction fixed / spec moved to fit the code — the last one is a design
   decision and must be named).
 - **`docs/ru/` is not yours.** Do not read it, do not edit it, do not "keep the
-  translation in sync" — the mirrors are the maintainer's job, done from the
-  English text. Editing an English doc makes its RU copy stale, and that is the
-  expected, reported outcome. The single RU assertion that is machine-checked is
-  the schema mirror in `tests/test_migrations.py`; if changing the `docs/03` DDL
-  turns it red, name it in your debrief and leave it red rather than translating
-  the mirror yourself.
+  translation in sync" — a mirror is carried by its own card, labeled
+  `docs-ru-sync`, worked by an actor who writes the target language. Editing an
+  English doc makes its RU copy stale, and that is the expected, reported
+  outcome: `docs/ru/TRANSLATION.md` records the hash each mirror was translated
+  from, so a changed English file is a *fact about a translation debt*, readable
+  by anyone without reading Russian. Do not touch that ledger either.
+- **Do not start a card that changes the `docs/03` DDL yet.** `tests/test_migrations.py`
+  still asserts that the RU copy of the schema names the same tables, columns and
+  indexes as `docs/03`, and the only fix it needs is in a directory you may not
+  enter. The drift machinery (KBN-12) replaces that assertion; until it has
+  landed, such a card cannot end with three clean gates. If one is handed to you
+  anyway, say so in the debrief and leave the test red — do not delete it, weaken
+  it, or translate the mirror.
 - Stage with explicit pathspecs, never `git add -A`. This checkout is shared with
   other sessions: read `git status` before you stage and commit only the files
   you edited, so someone else's half-finished work never rides into your commit.

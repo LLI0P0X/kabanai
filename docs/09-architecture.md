@@ -125,7 +125,14 @@ so a lease-expiry test can watch one sweep without waiting for a tick);
 `serving.mcp_path` (`/mcp`) and `serving.origin` (`http://board.local`) — where
 the MCP door answers and the audience a bearer is presented to, read once when a
 door is built, because a mount path and an audience are structural, not per-call
-values (06-mcp-api names the route);
+values (06-mcp-api names the route). `mcp_path` is used **exactly as given**: no
+shape rule is applied to it, and a bad value is not a startup refusal. That is a
+decision, not an oversight — a wrong value moves the door to a URL nobody asked
+for, which is an operator's own misconfiguration to notice, and the service still
+serves everything else; nothing about the board's behavior silently changes
+behind it, so a validation rule would buy a louder typo for the price of refusing
+to start. The `.mcp.json` a client carries names the same URL, so both sides of
+the mistake are in one operator's hands (06-mcp-api);
 `database.busy_timeout_ms` (5000) — how long the driver waits for the store's
 write lock before the service stops waiting. It is a setting because the wait is
 an operational choice, not a driver default nobody named: one writer at a time is
@@ -314,6 +321,25 @@ service**, shaped exactly like the agent runners:
   webhook fan-out.
 - Server role stays thin: enqueue jobs (canonical hash changed, or explicit
   refresh), expose claim endpoints, validate and store results.
+
+**Documentation mirrors in a repository are repository work, not board work.**
+The `docs/ru/` set this project keeps for itself is carried by its own cards,
+because the board cannot help otherwise: it holds no repositories and runs no git
+(07-layout), so a Russian paragraph falling behind the English is invisible to it
+as a matter of construction. The repository carries the signal instead — a
+manifest of English paths with the hash each mirror was translated from
+(`docs/ru/TRANSLATION.md` here), and a checker that reads the English side only
+and says which files are stale. **That checker is declared, not built**: until the
+card that builds it lands, the comparison is made by hand or by a hook, and the
+manifest is still honest because a stale row is a fact about a debt, not a claim
+that anything checked it. Opening
+the translation card from that fact is **the user's wiring, not a board feature**:
+a commit hook calling `kabanai card add` is enough, and a project that keeps docs
+in several languages sets that up or accepts stale mirrors as its own choice. What
+the board owns is the card machinery such a wiring would use (06-tools:
+`create_subtask` is declared-not-built until M2), and the translation *product*
+feature of M5 is a different thing entirely — card text for agents, not repository
+prose for humans.
 
 ## Security stance
 

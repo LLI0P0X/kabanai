@@ -33,6 +33,8 @@ no column for it because there is no choice to make.
 | --- | --- |
 | `docs/m0-cli-drive-through.md` | A record of what was observed on M0, not a spec; the rule that records are not specs (README, "Records, not specs") keeps it out of the mirrored set. |
 | `docs/mcp-sdk-2.3.0-recipe.md` | The same: a dated recipe pinned to library versions, written for whoever re-pins them next. |
+| `CLAUDE.md` | Working instructions for whoever edits this repository, and the reader is expected to be the coding agent itself. A Russian copy would be a second authority sitting next to the first, in a directory its reader is told not to open. |
+| `task.md` | The same reasoning: the brief is handed to the agent that works in English, and a mirror of it would only ever be read by someone who does not need it. |
 
 A new English doc under `docs/` needs a row here. Adding the row is the
 translation card's job, not the card that wrote the English text.
@@ -74,9 +76,12 @@ that wiring is theirs, not a board feature (09-architecture).
 Русское зеркало каждой строки лежит под **тем же именем в `docs/ru/`**: колонки
 для этого нет, потому что выбора нет.
 
-Отсутствуют в зеркале намеренно: `docs/m0-cli-drive-through.md` и
+В зеркале намеренно нет четырёх файла: `docs/m0-cli-drive-through.md` и
 `docs/mcp-sdk-2.3.0-recipe.md` — это записи наблюдений, а не спецификация
-(README, «Records, not specs»).
+(README, «Records, not specs»); `CLAUDE.md` и `task.md` — инструкции для того, кто
+правит этот репозиторий, то есть для агента, который работает по-английски:
+русская копия рядом с первоисточником была бы вторым авторитетом в каталоге,
+которому его читателю велено не верить.
 
 Новый английский документ в `docs/` требует строки здесь. Строку добавляет
 карточка перевода, а не та, что написала английский текст.

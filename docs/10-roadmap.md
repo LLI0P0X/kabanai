@@ -60,7 +60,13 @@ are wrapper-executed.
 `split_card`/`create_subtask`, branch-creation policy (who may create,
 naming, stacked bases — `link_branch` itself ships at M1), stacked
 branches, wrapper-executed merge (dependency-order check, branch cleanup,
-state report), `record_review` with per-criterion verdicts, reviewer
+state report) **and the ledger work a merge was always supposed to do** —
+removing the `blocked_by` rows that point at the merged card (07-merging).
+Eligibility does not wait on it: blocking is derived from the target's stage, so
+successors are pickable as soon as the card is `done` (02-rules); what M2 removes
+is dead edges, and without that removal the graph silently fills with rows that
+mean nothing.
+`record_review` with per-criterion verdicts, reviewer
 re-runs verification, attempt budgets + `min_level` escalation +
 `needs_human`.
 
@@ -127,23 +133,11 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
    model in tokens of work — needs calibration runs on the real repos.
 2. Whether `verification` commands run in a container by default (devops
    cards can be destructive) — decide before opening devops execution.
-3. Multi-agent on one card: currently forbidden (one lease). Revisit if
-   L2 "plan agent" + L1 "execute agent" pairs prove worth it — would be a
-   second lease *kind*, not a schema change.
-4. Correcting a branch report that turns out to be wrong. 07-branch-policy
-   names `open → pushed → merged | abandoned` and says nothing about a branch
-   whose recorded state git disproves afterwards. The board met exactly that
-   on 2026-10-29: a card sat `done` on a `merged` row whose sha is not an
-   ancestor of the default branch, and the repair was a second report saying
-   `abandoned` — an act no passage authorises. Decide: may a report be
-   corrected at all, must the correction carry a reason, and does it reopen
-   the card or only write an event.
-5. What a `merged` report does beyond the ledger. 07-merging promises that the
-   report also "resolves `blocked_by` links pointing at the card". The build
-   does not do it, and no milestone above claims it. Either the M2 merge
-   machinery owns it — the reading M1 implements — or 07-merging stops
-   promising it at M1.
-6. `serving.mcp_path` is used exactly as given (09-config, 09-enforcement). A
-   value without a leading slash moves the door somewhere nobody asked for,
-   instead of failing at startup. Is a closed shape — starts with `/`, no
-   trailing slash — a validation rule, and does a bad value refuse startup?
+
+Settled on 2026-10-29, and written where the behavior lives rather than here:
+what a `merged` report does beyond writing the ledger row (07-merging — the
+`blocked_by` cleanup is M2 machinery, and M1 does the row only), how a closed
+card whose report git disproves is corrected (02-rules — `done` is final, the
+correction is a new card with its own branch), and whether `serving.mcp_path`
+carries a validation rule (09-config — it is used exactly as given, and a wrong
+value is an operator's typo, not a reason to refuse startup).

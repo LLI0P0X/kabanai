@@ -48,7 +48,14 @@ through `review_queue` and `in_review` before it closes.
   flags, never stages — the card stays where it was.
 - Blocked is expressed by a `blocked_by` link to another card, not a flag.
   `next_task` and `list_cards(ready)` must exclude any card with an
-  unresolved `blocked_by` link (link target not `done`). A link is a row, so
+  unresolved `blocked_by` link (link target not `done`). Blocking is therefore
+  **derived from the target's stage, not from the row's existence**: the moment
+  the blocker reaches `done`, every card blocked by it is eligible again, with
+  the link row untouched. Nothing has to delete an edge to release a successor —
+  a rule that made eligibility depend on deletion would park every card sitting
+  behind every merged one, and development would stop dead. What a merge may
+  clean up is the dead rows themselves, and that is M2 machinery (07-merging).
+  A link is a row, so
   it has an un-doing: `unlink_card {card_key, type: blocked_by, to_card_key,
   reason}` deletes it
   (06-tools) and touches no other table. That path is **M1** machinery, not a
@@ -85,6 +92,20 @@ through `review_queue` and `in_review` before it closes.
   contract. Physically merging is the agent's terminal git (07-mvp), and what
   stops a bad merge at M1 is the review rule above plus a human reviewer, not
   the board. M2 turns that trust into a grant and a wrapper-executed push.
+- **`done` is final.** The state machine has no arrow out of `done`, and a
+  branch report is not rewritten once the card it justified is closed:
+  `report_branch_state` records what its author believed when it spoke, and the
+  ledger is a record of statements as well as of git facts. When something later
+  disproves a closed card — git contradicts a `merged` row, a reviewer finds the
+  conclusion was wrong, the work turns out to be harmful — the correction is a
+  **new card with its own branch**, which states what is true now and links to
+  the card it corrects (`relates`, 03-ddl); the closed card, its debriefs and
+  its ledger rows stay exactly as they were, because rewriting them destroys the
+  only evidence of how the board came to be wrong. New card, new branch, new
+  review, new `done`. This settled on 2026-10-29 over the KBN-1 case, where a
+  `merged` row named a sha that was not an ancestor of the default branch and the
+  repair taken was a second report on the same card; that repair predates this
+  rule, is annotated in the card's own comment, and is not the pattern to copy.
 
 ## Attempt failure and debrief routing
 

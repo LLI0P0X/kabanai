@@ -38,25 +38,39 @@ named in prose must be a real key in `core/config.py`; a tool in the docs/06
 table must be registered or marked **Declared, not built**. Grep for your own
 references before you commit.
 
-## Editing docs is expected; the mirror has to follow
+## Editing docs is expected; the translation is not yours
 
 The docs are yours to edit — no special tasking, no permission to ask for. The
 originals live in git, so a doc edit you regret is a `git diff` and a revert
 away; nothing about the safety of editing justifies a ban. What needs discipline
-is *why* a passage changed (the three legitimacies above) and what its Russian
-counterpart now says.
+is *why* a passage changed (the three legitimacies above).
 
-`docs/ru/` mirrors the English text. When you change an English doc, update its
-RU mirror in the **same commit**: a mirror that lags the English is the worst
-state a spec can be in, because it is the state a reader will trust. Translate
-the current English sentence, not the code's behavior — a mirror that agrees with
-the code and disagrees with the English is a drift, not a translation, and if a
-sentence will not translate you have not understood it yet. `docs/` and its
-`docs/ru/` copy changing together is also how `tests/test_migrations.py` stays
-green: it asserts that the RU copy of the schema names the same tables, columns
-and indexes as `docs/03`, so a DDL change in English carries its mirror with it.
-If that test goes red for a reason you cannot fix that way, report it rather than
-editing the mirror until the assertion stops meaning anything.
+`docs/ru/`, and any other translation directory, is **not yours**. Do not read
+it for answers: a mirror that lags the English describes an older spec, and
+reading it is how a careful agent gets confidently wrong. Do not edit it either,
+not even the parts that are not prose — a DDL block copied into `docs/ru/03`, a
+path, a setting name. A lagging mirror is the **designed state**, not a defect:
+the translation is its own card, with its own branch and an actor who works in
+the target language, dispatched once the English has settled. A developer agent
+usually knows English; that is a fact about the worker the board plans around,
+not something to work around by hand.
+
+The signal lives in the repository, because the board cannot see the repository
+(it holds no repos and runs no git, 07-git-integration). `docs/ru/TRANSLATION.md`
+lists every English original the Russian directory mirrors, with the SHA-256 of
+the bytes that were translated and the date. A row that stops matching means "a
+`docs-ru-sync` card is owed" — never "translate it yourself". Do not edit that
+manifest to make a check quiet; it belongs to translation cards and to the drift
+machinery that opens them — and that machinery is itself a card (KBN-12), **not
+built yet**, so today the comparison is made by hand.
+
+One assertion still predates this rule: `tests/test_migrations.py` checks that
+`docs/ru/03` names the same tables, columns and indexes as `docs/03`. A card
+that changes the `docs/03` DDL **must not be started before the drift machinery
+replaces that assertion** (KBN-12): the only fix such a card needs is inside a
+directory it is forbidden to enter, so it cannot end clean. If that test goes red
+in your hands anyway, say so in the debrief — never delete it, weaken it, or
+translate the mirror to hush it.
 
 ## No magic numbers
 

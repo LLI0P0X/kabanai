@@ -331,5 +331,7 @@ transport-security trap, in-process client; `e2e2.py`: actor visibility, error/r
 raw-header matrix) — they can be turned into `tests/test_mcp_transport.py`. The investigation
 touched nothing in the repo (the SDK was only read); this document is the one file added, at
 the author's request. It is deliberately **unnumbered** so it does not read as part of the
-`01`–`10` design series, and it has no `docs/ru/` counterpart — add one if the set should stay
-symmetric.
+`01`–`10` design series, and it has no `docs/ru/` counterpart. It stays
+unmirrored on purpose: the mirrored set is the numbered series plus the README,
+listed file by file in `docs/ru/TRANSLATION.md`, and a mirror is opened as its own
+card, never added from a coding branch.
