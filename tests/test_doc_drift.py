@@ -16,7 +16,7 @@ import shlex
 from pathlib import Path
 
 import pytest
-from kabanai.core.config import DocDrift
+from kabanai.core.config import DocDrift, ProjectSettings
 from kabanai.tools import doc_drift
 from kabanai.tools.doc_drift import CheckerError, Report, check
 
@@ -105,8 +105,40 @@ def settings(manifest: str = MANIFEST) -> DocDrift:
     return DocDrift(manifest_path=manifest)
 
 
+#: Enough drifted originals to overflow any title that enumerates its paths: each row
+#: hashes `DRIFTED` while the file on disk carries `ENGLISH`, so every one of them
+#: is `drift`, and their names are long enough that `{items}` is far over a cap
+#: measured in tens of characters.
+MANY_DOCS = [f"docs/mirrored-original-number-{n:02d}.md" for n in range(40)]
+
+
+def drifted_many(root: Path) -> Path:
+    """A miniature repository where *most* of the mirrored originals fell behind."""
+
+    build(
+        root,
+        mirrored=[mirrored_row(relative, DRIFTED) for relative in MANY_DOCS],
+        exceptions=[
+            exception_row("README.md", "Prose only."),
+            exception_row("docs/01-overview.md", "Prose only."),
+            exception_row("docs/02-unrowed.md", "Prose only."),
+            exception_row("docs/record.md", "A dated record, not a spec."),
+        ],
+    )
+    for relative in MANY_DOCS:
+        write(root, relative, ENGLISH)
+    return root
+
+
 def stated(report: Report) -> dict[str, str]:
     return {answer.path: answer.state for answer in report.answers}
+
+
+def token_value(command: str, flag: str) -> str:
+    """The value one flag of a printed command carries, re-read as a shell would."""
+
+    tokens = shlex.split(command)
+    return tokens[tokens.index(flag) + 1]
 
 
 def snapshot(root: Path) -> dict[str, str]:
@@ -271,6 +303,109 @@ def test_the_manifest_path_is_a_setting_not_a_literal(tmp_path: Path) -> None:
     assert stated(check(tmp_path, settings("translation/LEDGER.md")))["README.md"] == "synced"
     with pytest.raises(CheckerError):
         check(tmp_path, settings())
+
+
+# --- the title is a setting (KBN-23) ------------------------------------------
+
+
+def test_the_title_default_reproduces_the_literal_it_replaces(tmp_path: Path) -> None:
+    """`title-is-a-setting`: the setting's default is byte-identical to the old literal.
+
+    The card that the checker already printed has to keep its exact text, or this
+    card would rewrite the sync cards the checker had already asked for — so the
+    assertion pins the rendered title, not merely "a title came out".
+    """
+
+    assert DocDrift().card_title == "{label}: {manifest}"
+
+    build(tmp_path)
+    write(tmp_path, "docs/01-overview.md", DRIFTED)
+    command = doc_drift.card_command(check(tmp_path, settings()), settings())
+    assert token_value(command, "--title") == "docs-ru-sync: docs/ru/TRANSLATION.md"
+
+
+def test_an_operator_respells_the_title_without_editing_the_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The whole point of the key: `{label}`/`{count}`/`{manifest}` fill in from env."""
+
+    build(tmp_path)
+    write(tmp_path, "docs/01-overview.md", DRIFTED)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KABANAI_DOC_DRIFT__CARD_TITLE", "{label}: {count} behind ({manifest})")
+    assert doc_drift.main([]) == 0
+
+    printed = next(line for line in capsys.readouterr().out.splitlines() if "card add" in line)
+    assert token_value(printed, "--title") == "docs-ru-sync: 2 behind (docs/ru/TRANSLATION.md)"
+
+
+def test_a_title_that_names_the_ledger_does_not_grow_with_the_drift(tmp_path: Path) -> None:
+    """`still-bounded`: the bound is a property of the default's shape, not a cut.
+
+    One drifted original and forty drifted originals render **the same** title, and
+    that title sits under the board's own cap — which is also the proof that the
+    paths still ride in the description, because nothing about them had to be
+    dropped to keep the title short.
+    """
+
+    configured = settings()
+    cap = ProjectSettings().limits.title_chars
+
+    one, many = tmp_path / "one-drift", tmp_path / "many-drift"
+    build(one)
+    write(one, "docs/01-overview.md", DRIFTED)
+    drifted_many(many)
+
+    report = check(many, configured)
+    assert len(report.owed) == len(MANY_DOCS), "the fixture does not drift enough to overflow"
+
+    title_one = token_value(doc_drift.card_command(check(one, configured), configured), "--title")
+    command_many = doc_drift.card_command(report, configured)
+    title_many = token_value(command_many, "--title")
+
+    assert title_many == title_one, "the title moved with the drift, so its shape is unbounded"
+    assert len(title_many) <= cap, f"{title_many} is over limits.title_chars ({cap})"
+
+    description = token_value(command_many, "--description")
+    missing = [relative for relative in MANY_DOCS if relative not in description]
+    assert not missing, f"the title was kept short by losing {missing} from the card"
+
+
+def test_a_template_wider_than_the_cap_refuses_instead_of_cutting(tmp_path: Path) -> None:
+    """The cap is enforced by refusing, and the refusal names the setting to edit.
+
+    `card add` answers `BUDGET` for an over-cap title, so printing one would print a
+    card nobody can open: the checker's own failure, with the measured width, the cap
+    and the key that has to change.
+    """
+
+    configured = DocDrift(manifest_path=MANIFEST, card_title="{label}: {items}")
+    drifted_many(tmp_path)
+    with pytest.raises(CheckerError) as caught:
+        doc_drift.card_title(check(tmp_path, configured), configured)
+
+    message = str(caught.value)
+    cap = ProjectSettings().limits.title_chars
+    assert "doc_drift.card_title" in message, "the refusal does not say which key to fix"
+    assert "limits.title_chars" in message, "the refusal does not name the cap it hit"
+    assert f"of {cap}" in message, f"the refusal does not carry the cap value: {message}"
+    assert " characters, over" in message, "the refusal gives no measured width to act on"
+    assert "docs-ru-sync:" in message, "the refusal does not show what actually rendered"
+
+
+def test_an_over_cap_title_prints_no_half_of_a_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Non-zero exit, stderr only: a refused render leaves no partial report behind."""
+
+    drifted_many(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KABANAI_DOC_DRIFT__CARD_TITLE", "{items}")
+    assert doc_drift.main([]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == "", "a refusal printed a report alongside it"
+    assert "doc_drift.card_title" in captured.err and "limits.title_chars" in captured.err
 
 
 # --- exit codes ---------------------------------------------------------------

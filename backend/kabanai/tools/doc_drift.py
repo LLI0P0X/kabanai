@@ -31,14 +31,18 @@ It edits nothing, ever, and its exit code says what drift is: a lagging mirror i
 the designed state (CLAUDE.md, and the ledger's own wording), so the process
 exits 0 whenever the pass completed — drifted or not — and non-zero only when the
 checker itself failed: no ledger, an unreadable ledger, a row it cannot parse, a
-flag it does not have. A non-zero exit on drift is exactly what a commit hook
-would turn into coercion, which is what this machinery exists to avoid.
+`doc_drift.card_title` that renders past the board's own title cap, a flag it does
+not have. A non-zero exit on drift is exactly what a commit hook would turn into
+coercion, which is what this machinery exists to avoid.
 
 On drift it prints — and never runs — the one ``kabanai card add`` invocation
 that opens the ``docs-ru-sync`` card, carrying the drifted paths and the ledger's
-own values. Opening that card is the repository side's wiring (docs/09 names the
-commit hook, the CI job or the human as that wiring), and running it from here
-would write board rows behind the operator's back.
+own values. Both texts of that invocation are settings: ``doc_drift.card_title``
+spells the title with ``{label}``/``{manifest}``/``{count}``/``{items}`` filled in,
+``doc_drift.card_description`` the body, and the paths fill the second because the
+first has a cap the board enforces. Opening that card is the repository side's
+wiring (docs/09 names the commit hook, the CI job or the human as that wiring), and
+running it from here would write board rows behind the operator's back.
 
 Run it from the repository root:
 
@@ -56,7 +60,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from kabanai.core.config import DocDrift, resolve_system_settings
+from kabanai.core.config import DocDrift, ProjectSettings, resolve_system_settings
 
 #: This module's own entry point, as a card description should quote it. Which
 #: runner wraps it (`uv run …`) belongs to the host, so the dotted path is the
@@ -76,7 +80,8 @@ _PATH_CELL = re.compile(r"\A`([^`\s|]+)`\Z")
 
 
 class CheckerError(Exception):
-    """The checker could not do its pass: no ledger, or a row it cannot parse.
+    """The checker could not do its pass: no ledger, a row it cannot parse, a title
+    template that overgrows the board's cap.
 
     This is the only condition that makes the process exit non-zero. A stale row
     is never one: a stale row is the report.
@@ -460,12 +465,47 @@ def card_items(report: Report) -> list[str]:
     return items
 
 
+def card_title(report: Report, settings: DocDrift) -> str:
+    """The sync card's title, spelled by `doc_drift.card_title` and never cut to fit.
+
+    The bound is the board's own: `card add` calls `require_chars("card.title", …)`
+    against `limits.title_chars`, whose value is read here from `ProjectSettings`
+    rather than restated, so a longer title would be a printed command the board
+    answers `BUDGET` for — a card the operator cannot open. Refusing that here is
+    the same named failure as a broken ledger, and it points at the template, which
+    is the thing that overgrew. The default names the ledger and not the drifted
+    paths, so its width does not move however many files fall behind; `{label}`,
+    `{manifest}` and `{count}` are all bounded by shape, and `{items}` is filled in
+    as well — an operator may put every drifted path in the title, and pays for it
+    with a refusal, which is the honest way to find out that it does not fit.
+    """
+
+    items = card_items(report)
+    title = settings.card_title.format(
+        label=settings.card_label,
+        manifest=settings.manifest_path,
+        count=len(items),
+        items="; ".join(items),
+    )
+    cap = ProjectSettings().limits.title_chars
+    if len(title) > cap:
+        raise CheckerError(
+            f"doc_drift.card_title renders {len(title)} characters, over the "
+            f"limits.title_chars cap of {cap}: {title} — the checker prints no "
+            "command rather than one the board answers BUDGET for, and prints no "
+            "half of the report either. Shorten the template: {label}, {manifest} "
+            "and {count} are bounded shapes, {items} names every drifted path."
+        )
+    return title
+
+
 def card_command(report: Report, settings: DocDrift) -> str:
     """The one paste that opens the translation card. Printed, never run.
 
-    The title is built from two settings so it cannot outgrow
-    `limits.title_chars` however many files drift; the paths and the ledger's
-    values ride in the description, whose cap is wide enough for them.
+    Title and description are both settings: the title is a template whose default
+    cannot outgrow `limits.title_chars` however many files drift (see
+    `card_title`), and the paths and the ledger's values ride in the description,
+    whose cap is wide enough for them.
     """
 
     description = settings.card_description.format(
@@ -480,7 +520,7 @@ def card_command(report: Report, settings: DocDrift) -> str:
         "--actor",
         settings.card_actor,
         "--title",
-        f"{settings.card_label}: {settings.manifest_path}",
+        card_title(report, settings),
         "--label",
         settings.card_label,
         "--domain",
@@ -567,10 +607,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = resolve_system_settings().doc_drift
     try:
         report = check(Path.cwd(), settings)
+        # Rendered before anything is printed: a pass that ends in a refusal has to
+        # print no half of a report, so the whole text is built inside the guard.
+        text = render(report, settings)
     except CheckerError as exc:
         print(f"doc-drift: {exc}", file=sys.stderr)
         return 1
-    print(render(report, settings))
+    print(text)
     return 0
 
 

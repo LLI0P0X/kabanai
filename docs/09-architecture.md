@@ -184,6 +184,7 @@ it, the project read cuts it, and both closed models still refuse an unknown key
 | `doc_drift.card_project` / `card_actor` | `kabanai` / `lliopox` | refs the printed command must carry to be runnable at all (`card add` requires both); they name board identities, so they are settings rather than literals in the tool |
 | `doc_drift.card_label` | `docs-ru-sync` | the label the sync card is opened with, and the label a translation card is recognized by |
 | `doc_drift.card_min_level` / `card_domain` / `card_priority` | 1 / `docs` / 2 | what the opened card asks of a taker: re-translating prose is a level-1 job in the `docs` domain, so the sync card does not sit in a queue nobody can enter |
+| `doc_drift.card_title` | `{label}: {manifest}` | the title the machinery hands the sync card, with `{label}`/`{manifest}`/`{count}`/`{items}` filled in — a setting for the same reason `guidance.infra_fix_title` is: the checker used to build it in code, and a card list that shows only titles then says nothing about which document is behind. The default names the **ledger** rather than the drifted files, because a title that enumerates paths outgrows `limits.title_chars` however many files drift; that bound is the shape of the default, not a cut, and a template an operator widens past the cap is a refusal of the checker's own (named message, non-zero exit, nothing half-printed) — the board answers `BUDGET` for such a title at `card add`, so printing one would print a card nobody can open. The cap is read as `ProjectSettings().limits.title_chars`: this reader holds no project row, so the layer it sees is that model's default |
 | `doc_drift.card_description` | `{items} — read against {manifest} by the doc-drift checker; re-check with {checker}.` | the description the machinery hands the card it opens, with `{items}`/`{manifest}`/`{checker}` filled in — a setting for the same reason `guidance.*` is: no module holds a literal prompt string |
 
 ### Enforcement points
@@ -366,8 +367,10 @@ which turned a developer's suite red over a file that developer is forbidden to
 edit — and there it **reports**, because a lagging mirror is the designed state.
 Drift is that report and not a gate: the process exits 0 whenever the pass
 completed, drifted or not, and non-zero only when the checker itself failed (no
-manifest, an unreadable manifest, a row it cannot parse). On drift it prints the
-one `kabanai card add` invocation that opens the sync card, and **never runs it** —
+manifest, an unreadable manifest, a row it cannot parse, a `doc_drift.card_title`
+that renders past `limits.title_chars`). On drift it prints the
+one `kabanai card add` invocation that opens the sync card — its title and its
+description both spelled by the settings above — and **never runs it** —
 a card is the board's to hold, the trigger is the repository's to pull. Opening the
 translation card from that fact is **the user's wiring, not a board feature**:
 a commit hook calling `kabanai card add` is enough, and a project that keeps docs

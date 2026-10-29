@@ -193,6 +193,23 @@ class DocDrift(BaseModel):
     which is why it is a setting with `{items}`/`{manifest}`/`{checker}`
     placeholders rather than a string in a module (same reasoning as
     `guidance.infra_fix_title`).
+
+    `card_title` is the same argument applied to the title, which the checker
+    used to build in code: `{label}`/`{manifest}`/`{count}`/`{items}` are filled
+    in, and the **default** names the ledger rather than the drifted files
+    because a title that enumerates paths grows past `limits.title_chars`
+    however many files drift. That bound is a property of the default's shape,
+    and an operator who picks a wider shape gets a refusal, never a cut title —
+    the board itself answers `BUDGET` for an over-cap title (`cards.service.create`
+    calls `require_chars("card.title", …)`), so a longer one would be a printed
+    command that cannot run. The cap is read as
+    `ProjectSettings().limits.title_chars`, never as a key of this group: it is the
+    board's own number, and a second cap key here would be a second authority over
+    one width. Having no project row to merge, this reader sees that model's default
+    and not whatever a project's own `projects.settings` JSON holds; a project that
+    narrows the cap further can still answer `BUDGET` to a printed title, and the
+    operator who meets that edits `doc_drift.card_title`, which is the point of the
+    key.
     """
 
     model_config = CLOSED
@@ -204,6 +221,7 @@ class DocDrift(BaseModel):
     card_min_level: int = 1
     card_domain: str = "docs"
     card_priority: int = 2
+    card_title: str = "{label}: {manifest}"
     card_description: str = (
         "{items} — read against {manifest} by the doc-drift checker; "
         "re-check with {checker}."
