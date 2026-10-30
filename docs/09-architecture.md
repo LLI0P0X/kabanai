@@ -368,7 +368,10 @@ edit — and there it **reports**, because a lagging mirror is the designed stat
 Drift is that report and not a gate: the process exits 0 whenever the pass
 completed, drifted or not, and non-zero only when the checker itself failed (no
 manifest, an unreadable manifest, a row it cannot parse, a `doc_drift.card_title`
-that renders past `limits.title_chars`). On drift it prints the
+that renders past `limits.title_chars`, or a `doc_drift.card_title` or
+`doc_drift.card_description` naming a placeholder the checker does not fill — the
+refusal names the setting, the placeholder asked for and the names that template
+takes, never a bare `KeyError`). On drift it prints the
 one `kabanai card add` invocation that opens the sync card — its title and its
 description both spelled by the settings above — and **never runs it** —
 a card is the board's to hold, the trigger is the repository's to pull. Opening the

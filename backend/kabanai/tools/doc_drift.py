@@ -31,9 +31,10 @@ It edits nothing, ever, and its exit code says what drift is: a lagging mirror i
 the designed state (CLAUDE.md, and the ledger's own wording), so the process
 exits 0 whenever the pass completed — drifted or not — and non-zero only when the
 checker itself failed: no ledger, an unreadable ledger, a row it cannot parse, a
-`doc_drift.card_title` that renders past the board's own title cap, a flag it does
-not have. A non-zero exit on drift is exactly what a commit hook would turn into
-coercion, which is what this machinery exists to avoid.
+`doc_drift.card_title` that renders past the board's own title cap, a card
+template naming a placeholder this checker does not fill, a flag it does not have.
+A non-zero exit on drift is exactly what a commit hook would turn into coercion,
+which is what this machinery exists to avoid.
 
 On drift it prints — and never runs — the one ``kabanai card add`` invocation
 that opens the ``docs-ru-sync`` card, carrying the drifted paths and the ledger's
@@ -55,7 +56,7 @@ import hashlib
 import re
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -81,7 +82,8 @@ _PATH_CELL = re.compile(r"\A`([^`\s|]+)`\Z")
 
 class CheckerError(Exception):
     """The checker could not do its pass: no ledger, a row it cannot parse, a title
-    template that overgrows the board's cap.
+    template that overgrows the board's cap, a card template naming a placeholder it
+    does not fill.
 
     This is the only condition that makes the process exit non-zero. A stale row
     is never one: a stale row is the report.
@@ -465,6 +467,40 @@ def card_items(report: Report) -> list[str]:
     return items
 
 
+def fill(template: str, setting: str, names: Mapping[str, object]) -> str:
+    """One of the two operator-written card texts, with this checker's names filled in.
+
+    Both texts are `str.format` templates the operator edits in a settings file, so
+    the failure mode is theirs and not the code's: a typo, a plural, a placeholder
+    borrowed from the *other* template. Left to `str.format`, that escapes as a bare
+    `KeyError` — a traceback naming neither the setting to fix nor the names that do
+    fill in, which is the one answer the operator could act on. Every other way this
+    pass fails is a `CheckerError` carrying what to fix (docs/09), so this obeys the
+    same contract: the refusal names the setting, the placeholder that was asked for,
+    and the names *this* template takes. The two templates do not take the same
+    names — `doc_drift.card_title` fills four, `doc_drift.card_description` three of
+    them including `{checker}` — so the helper lists the names it was handed rather
+    than a shared set, or the refusal about a broken description would point the
+    operator at a `{label}` that would not fill in there either.
+
+    Only an unknown *name* is refused here, which is what the card names. A template
+    with a bare `{}` or a stray `}` reaches `str.format`'s `IndexError` and
+    `ValueError` unchanged: those are the same call, but they are a different
+    mistake, and nothing in docs/09 promises an answer for them yet.
+    """
+
+    try:
+        return template.format(**names)
+    except KeyError as exc:
+        asked = str(exc.args[0]) if exc.args else ""
+        raise CheckerError(
+            f"{setting} names a placeholder this checker does not fill: {{{asked}}} — "
+            f"that template fills "
+            f"{', '.join(f'{{{name}}}' for name in names)}. Fix the template: the "
+            "checker prints no card command rather than half a report."
+        ) from exc
+
+
 def card_title(report: Report, settings: DocDrift) -> str:
     """The sync card's title, spelled by `doc_drift.card_title` and never cut to fit.
 
@@ -481,11 +517,15 @@ def card_title(report: Report, settings: DocDrift) -> str:
     """
 
     items = card_items(report)
-    title = settings.card_title.format(
-        label=settings.card_label,
-        manifest=settings.manifest_path,
-        count=len(items),
-        items="; ".join(items),
+    title = fill(
+        settings.card_title,
+        "doc_drift.card_title",
+        {
+            "label": settings.card_label,
+            "manifest": settings.manifest_path,
+            "count": len(items),
+            "items": "; ".join(items),
+        },
     )
     cap = ProjectSettings().limits.title_chars
     if len(title) > cap:
@@ -508,10 +548,14 @@ def card_command(report: Report, settings: DocDrift) -> str:
     whose cap is wide enough for them.
     """
 
-    description = settings.card_description.format(
-        items="; ".join(card_items(report)),
-        manifest=settings.manifest_path,
-        checker=CHECKER_COMMAND,
+    description = fill(
+        settings.card_description,
+        "doc_drift.card_description",
+        {
+            "items": "; ".join(card_items(report)),
+            "manifest": settings.manifest_path,
+            "checker": CHECKER_COMMAND,
+        },
     )
     tokens = [
         *shlex.split(settings.card_command),

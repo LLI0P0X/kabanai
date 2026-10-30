@@ -408,6 +408,78 @@ def test_an_over_cap_title_prints_no_half_of_a_report(
     assert "doc_drift.card_title" in captured.err and "limits.title_chars" in captured.err
 
 
+def test_a_title_naming_a_placeholder_it_does_not_fill_refuses(tmp_path: Path) -> None:
+    """A typo in `card_title` is the checker's own named failure, not a traceback.
+
+    The template is operator-editable, so `{nope}` is a mistake the operator makes:
+    `str.format` answers it with `KeyError('nope')`, which names neither the setting
+    to edit nor the names that do fill in. The answer has to carry both.
+    """
+
+    configured = DocDrift(manifest_path=MANIFEST, card_title="{nope}: {label}")
+    build(tmp_path)
+    write(tmp_path, "docs/01-overview.md", DRIFTED)
+    with pytest.raises(CheckerError) as caught:
+        doc_drift.card_title(check(tmp_path, configured), configured)
+
+    message = str(caught.value)
+    assert "doc_drift.card_title" in message, "the refusal does not say which key to fix"
+    assert "{nope}" in message, f"the refusal does not name the placeholder asked for: {message}"
+    for name in ("{label}", "{manifest}", "{count}", "{items}"):
+        assert name in message, f"the refusal does not offer the name {name}"
+    assert "{checker}" not in message, "the refusal offers a name only the description takes"
+
+
+def test_a_description_naming_a_placeholder_it_does_not_fill_refuses(tmp_path: Path) -> None:
+    """The description template is the other half of the hole, and takes other names.
+
+    `{count}` is the natural typo here: it is a real placeholder in this checker, in
+    the *other* template. The refusal has to say it is not filled in here and list
+    the three names this one takes, or it sends the operator to a template that would
+    not fill in either.
+    """
+
+    configured = DocDrift(manifest_path=MANIFEST, card_description="{count} behind — {manifest}")
+    build(tmp_path)
+    write(tmp_path, "docs/01-overview.md", DRIFTED)
+    with pytest.raises(CheckerError) as caught:
+        doc_drift.card_command(check(tmp_path, configured), configured)
+
+    message = str(caught.value)
+    assert "doc_drift.card_description" in message, "the refusal does not say which key to fix"
+    assert "{count}" in message, f"the refusal does not name the placeholder asked for: {message}"
+    for name in ("{items}", "{manifest}", "{checker}"):
+        assert name in message, f"the refusal does not offer the name {name}"
+    assert "{label}" not in message, "the refusal offers a name only the title takes"
+
+
+@pytest.mark.parametrize(
+    "key, template",
+    [
+        ("KABANAI_DOC_DRIFT__CARD_TITLE", "{nope}: {label}"),
+        ("KABANAI_DOC_DRIFT__CARD_DESCRIPTION", "drift: {nope}"),
+    ],
+)
+def test_a_broken_template_prints_no_half_of_a_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    key: str,
+    template: str,
+) -> None:
+    """Either template, in the process: exit 1, stderr only, no report half-printed."""
+
+    build(tmp_path)
+    write(tmp_path, "docs/01-overview.md", DRIFTED)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(key, template)
+    assert doc_drift.main([]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == "", "a refusal printed a report alongside it"
+    assert captured.err.startswith("doc-drift: "), f"no named answer on stderr: {captured.err}"
+
+
 # --- exit codes ---------------------------------------------------------------
 
 
