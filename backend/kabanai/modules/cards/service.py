@@ -890,7 +890,12 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
                 f"entering in_progress needs the live lease held by the mover: "
                 f"{card.key} has a lease held by {lease.actor_id if lease else 'no one'}",
             )
-        blockers = await blocking_open(conn, card.id)
+        # `card_links` stores ids (docs/03) while a caller of the door speaks keys, so
+        # this refusal names its blockers in the vocabulary it was asked in — the same
+        # translation the claim guard made after KBN-14, and docs/06's rule that an id
+        # in a refusal body is a fact the caller cannot act on. Only the naming changes:
+        # which links count as blocking is `blocking_open`, untouched below it.
+        blockers = await blocker_keys(conn, card_id=card.id)
         if blockers:
             raise reject(
                 ILLEGAL_MOVE,
