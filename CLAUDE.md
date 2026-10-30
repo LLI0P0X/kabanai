@@ -55,16 +55,37 @@ the target language, dispatched once the English has settled. A developer agent
 usually knows English; that is a fact about the worker the board plans around,
 not something to work around by hand.
 
-A mirror translates **prose, not names**. An identifier, a setting key, a tool
-name, a stage, a status, a milestone label, a path, and a term of art the English
-itself treats as a term (`heartbeat`, `housekeeping`, `backstop`, `kill switch`,
-`health check`) stay in the source language exactly as the original writes them.
-The other direction is a defect as well: ordinary prose that keeps a
-source-language word where the source had an ordinary noun has not said what the
-source says. Both halves were settled by the board owner on 2026-10-29 and are
-written here so the next translator does not re-litigate them — and neither fix
-is ever an opinion of whoever last moved the English: it is a `docs-ru-sync`
-card's work, or the drift machinery's.
+A mirror translates **prose, not names**. The test is a question about
+reference, not spelling: a word keeps its source-language form when the
+sentence is using it to refer to something this system names. The names are an
+identifier you could grep for — a setting key, a tool name or CLI verb, a
+stage, a status, a table or column, an event type, a path of any kind (a doc
+reference, a file, a directory), a milestone label — or the label the docs give
+one specific piece of the board's own machinery, running now or specified to
+run (`heartbeat`, `housekeeping`, `backstop`, `kill switch`, `health check`);
+both keep the source language exactly as the original writes it. Those five are
+examples, not the boundary: a word missing from the list is neither
+automatically prose nor automatically a name, and the test above decides it —
+one occurrence at a time, because the same word can go either way. Where a word
+is both an ordinary noun and a system name, the sentence decides: about the
+mechanism this repository runs, the source form stays; about the thing in the
+world, the word is translated. Backticks are not evidence, and nothing here
+turns on formatting: the English typesets inconsistently (`docs/10-roadmap.md`
+writes heartbeat and housekeeping as bare prose words while
+`housekeeping.tick_s` is a real setting key), so a formatting test would send a
+translator off to rename a setting. Wording that only *describes* is prose even
+when the English happened to leave it in English: `console entry points` and
+`Control plane` say what something is instead of naming one of the things
+above, so they are translated, and the names inside such wording — the entry
+point's `kabanai`, the milestone label `M4` — are what stay. The other
+direction is a defect as well: ordinary prose that keeps a source-language word
+where the source had an ordinary noun has not said what the source says. Both
+halves were settled by the board owner on 2026-10-29 and are written here so
+the next translator does not re-litigate them — and neither fix is ever an
+opinion of whoever last moved the English: it is a `docs-ru-sync` card's work,
+or the drift machinery's. That same owner decision is why this paragraph stops
+at the test: it says nothing about the register of the mirrors already written,
+and reopening that is the owner's call.
 
 The signal lives in the repository, because the board cannot see the repository
 (it holds no repos and runs no git, 07-git-integration). `docs/ru/TRANSLATION.md`
