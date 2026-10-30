@@ -93,16 +93,25 @@ lists every English original the Russian directory mirrors, with the SHA-256 of
 the bytes that were translated and the date. A row that stops matching means "a
 `docs-ru-sync` card is owed" — never "translate it yourself". Do not edit that
 manifest to make a check quiet; it belongs to translation cards and to the drift
-machinery that opens them — and that machinery is itself a card (KBN-12), **not
-built yet**, so today the comparison is made by hand.
+machinery that opens them. That machinery has landed, and it is a reader rather
+than a gate: `uv run python -m kabanai.tools.doc_drift` reads the manifest and
+the English files and answers for every mirrored original `synced`, `drift` or
+`unrowed`, then names the originals the manifest lists as **not mirrored, on
+purpose**. On drift it prints the one `card add` command that would open the
+`docs-ru-sync` card and never runs it: the board holds no repositories and runs
+no git (07-git-integration), so filing that card stays repository-side wiring —
+a commit hook, a CI job or a human runs the line the checker printed.
 
-One assertion still predates this rule: `tests/test_migrations.py` checks that
-`docs/ru/03` names the same tables, columns and indexes as `docs/03`. A card
-that changes the `docs/03` DDL **must not be started before the drift machinery
-replaces that assertion** (KBN-12): the only fix such a card needs is inside a
-directory it is forbidden to enter, so it cannot end clean. If that test goes red
-in your hands anyway, say so in the debrief — never delete it, weaken it, or
-translate the mirror to hush it.
+Schema parity belongs to that reader as well: it compares the fenced `sql` blocks
+of a mirrored pair **by name** — the columns and indexes each side declares — and
+reports a pair that `differs` with the names only one side carries.
+`tests/test_migrations.py` no longer asserts that parity (it keeps the migration
+contract and imports the checker's own extraction), so a developer's suite cannot
+go red over a file its author is forbidden to edit. A card that changes the
+`docs/03` DDL may therefore be started: the gate exists, it reports instead of
+failing, and such a card whose mirror lags ends with three clean gates plus an
+owed `docs-ru-sync` card. Never delete a parity check or weaken one to get a
+green run, and never translate a mirror to hush one.
 
 ## No magic numbers
 

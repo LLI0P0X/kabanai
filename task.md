@@ -25,9 +25,11 @@ the two in conflict, `CLAUDE.md` wins and the conflict is a defect to report.
    mirrors carried by their own cards: never read them for answers, never edit
    them. English is the authority. `docs/ru/TRANSLATION.md` is the ledger of
    which English bytes each mirror was translated from — you may read the rule
-   written there, not the mirrors. The one RU coupling still machine-checked is
-   the schema mirror in `tests/test_migrations.py`; if a `docs/03` DDL change
-   makes it red you cannot fix it, so name it in your debrief (§7).
+   written there, not the mirrors. Both RU couplings are read by one checker, not
+   by your test suite: `uv run python -m kabanai.tools.doc_drift` answers every
+   mirrored original and compares the `docs/03` ↔ `docs/ru/03` DDL by column and
+   index name, and it **reports** — exit 0 with drift present — so a `docs/03` DDL
+   change never leaves you a red test you are forbidden to fix (§7).
 2. **Docs win over your preferences.** If you disagree with a design decision,
    do not silently deviate: change the doc, then the code, in one commit, and
    say so. Never leave code and docs contradicting each other. When you amend a
@@ -364,13 +366,16 @@ Plus these manual checks:
   outcome: `docs/ru/TRANSLATION.md` records the hash each mirror was translated
   from, so a changed English file is a *fact about a translation debt*, readable
   by anyone without reading Russian. Do not touch that ledger either.
-- **Do not start a card that changes the `docs/03` DDL yet.** `tests/test_migrations.py`
-  still asserts that the RU copy of the schema names the same tables, columns and
-  indexes as `docs/03`, and the only fix it needs is in a directory you may not
-  enter. The drift machinery (KBN-12) replaces that assertion; until it has
-  landed, such a card cannot end with three clean gates. If one is handed to you
-  anyway, say so in the debrief and leave the test red — do not delete it, weaken
-  it, or translate the mirror.
+- **A card that changes the `docs/03` DDL may be started.** The parity check that
+  used to hold such a card is no longer an assertion in `tests/test_migrations.py`:
+  the doc-drift checker (`uv run python -m kabanai.tools.doc_drift`) compares the
+  English and RU fenced `sql` blocks by column and index name and **reports** a
+  disagreement, exiting 0 even with drift present — drift is a fact about a
+  translation debt, never a failed build (CLAUDE.md). The gate exists, it reports
+  instead of failing, so a DDL card whose mirror lags ends with three clean gates
+  and an owed `docs-ru-sync` card, which is another actor's work in the directory
+  you may not enter. Never delete a parity check or weaken one to pass, and never
+  translate a mirror to hush one.
 - Stage with explicit pathspecs, never `git add -A`. This checkout is shared with
   other sessions: read `git status` before you stage and commit only the files
   you edited, so someone else's half-finished work never rides into your commit.
