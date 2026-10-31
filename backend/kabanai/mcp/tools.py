@@ -349,7 +349,7 @@ async def complete_attempt(
     Idempotent per `attempt_id` (docs/06 conventions): a retry after a lost network
     response re-answers the same row instead of closing it and auditing it twice. The
     bearer is handed to the service as the caller, so an agent naming someone else's
-    attempt answers `NOT_LEASE_HOLDER`. A `outcome=success` report that leaves a
+    attempt answers `NOT_LEASE_HOLDER`. An `outcome=success` report that leaves a
     command this card declares out of it answers `INCOMPLETE_VERIFICATION` from
     the service before the row closes (docs/06), so the attempt stays live and
     the same call can be re-sent with the full report; the demand that each
