@@ -341,7 +341,10 @@ it, the project read cuts it, and both closed models still refuse an unknown key
   repeatable flags keep the `card add` shapes (`id|text|verify`, `cmd|note`,
   `path|note`), and a list flag **replaces** the column it names exactly as the
   door's field does — naming two `--label` flags sets the card's labels to
-  exactly those two. A terminal flag cannot name a list that is given but empty,
+  exactly those two. Both doors carry those four list columns as JSON **text**,
+  the shape docs/03 stores and `get_card_raw` parses back into a list: the flag
+  builds the same JSON text the door's field value holds (`{"labels": "[]"}`).
+  A terminal flag cannot name a list that is given but empty,
   so clearing `labels`, `context_pointers`, `acceptance` or `verification` to
   `[]` stays the MCP door's: an asymmetry the board records rather than closes
   by inventing a `--clear`. There is no CLI-side level check, and that is the
