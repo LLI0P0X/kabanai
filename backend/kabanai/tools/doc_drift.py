@@ -7,7 +7,7 @@ English paths with the SHA-256 each mirror was translated from
 the reader of that ledger that the same paragraph declares. It reads the ledger
 and the English files and nothing else: no mirror text is quoted or interpreted
 beyond the fenced block the parity comparison compares, no board, no database, no
-git, and it starts no process of its own.
+git, and it starts no subprocess of its own.
 
 Three answers per file (the ledger asks for the first two; the third is the hole
 it leaves — it says "a new English doc under `docs/` needs a row here" and names
