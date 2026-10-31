@@ -48,7 +48,19 @@ class RejectionCode(StrEnum):
     closed flag set of `flag_card`, `label` against the labels this project's
     cards actually carry — and their `details` carry the rejected value and
     the `known` list, with `legal` repeating it, the shape the flag refusals
-    of `cards.service.flag` already give. Nothing here was invented on this side of
+    of `cards.service.flag` already give. `INCOMPLETE_VERIFICATION` joined the
+    same list on 2026-10-31 (KBN-33), named by the docs/06 `complete_attempt`
+    row and a Conventions paragraph of its own before any service answered with
+    it: it refuses an `outcome=success` report whose `verification_results`
+    never name a command this card's `verification` column declares — neither an
+    argument's grammar nor the store, but the *coverage of a report*. It raises
+    before the attempt row closes, so the lease stays live and the actor
+    completes the same `attempt_id` with the full report; its `details` carry
+    `missing` and `declared`, the pair the `review_queue` entry gate already
+    names. Only `success` is asked (a `failure` or `partial` closes uncovered by
+    design, docs/02 routing), and presence is not verdict: an entry honestly
+    reported `ok: false` closes, because the demand that each declared command
+    passed belongs to the `review_queue` door. Nothing here was invented on this side of
     the wire: docs/06 reserves `NO_JOB` for the
     job services and says nothing answers it yet, so it stays out of this enum
     until those routes exist — an answer that fits nothing in this list is a
@@ -76,6 +88,7 @@ class RejectionCode(StrEnum):
     CONFLICT = "CONFLICT"
     BUSY = "BUSY"
     MALFORMED_ARGUMENT = "MALFORMED_ARGUMENT"
+    INCOMPLETE_VERIFICATION = "INCOMPLETE_VERIFICATION"
 
 
 # One name per code: services pass these to `reject`, never a string literal.
@@ -99,6 +112,7 @@ SCOPE_DENIED = RejectionCode.SCOPE_DENIED
 CONFLICT = RejectionCode.CONFLICT
 BUSY = RejectionCode.BUSY
 MALFORMED_ARGUMENT = RejectionCode.MALFORMED_ARGUMENT
+INCOMPLETE_VERIFICATION = RejectionCode.INCOMPLETE_VERIFICATION
 
 
 class RejectionData(BaseModel):

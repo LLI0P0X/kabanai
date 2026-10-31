@@ -30,6 +30,7 @@ from ...core.dtime import (
 from ...core.errors import (
     ALREADY_CLAIMED,
     ILLEGAL_MOVE,
+    INCOMPLETE_VERIFICATION,
     LEVEL_REQUIRED,
     NO_TASK,
     NOT_LEASE_HOLDER,
@@ -57,6 +58,7 @@ from ..cards.repo import links_of
 from ..cards.service import (
     blocker_keys,
     create,
+    declared_commands,
     find_card,
     flag,
     link,
@@ -363,9 +365,17 @@ async def complete(
     A human, or the CLI working by hand with no bearer to name (`actor_id=None`), is the
     documented exception: docs/02's reviewer rule mirrored for closing.
 
-    Success with declared verification commands is enforced where the card
-    enters `review_queue` (docs/02, docs/06), not here, so an agent reporting
-    failing results can still close honestly and route a debrief.
+    An `outcome=success` report that leaves a command this card declares
+    unmentioned is refused `INCOMPLETE_VERIFICATION` **before** the row closes
+    (docs/06): the lease stays live, so the actor runs what it skipped and
+    completes the same `attempt_id` — a completed attempt is an audit record,
+    and no verb amends its report afterwards, which is why the refusal belongs
+    at the close and not later. What is asked here is *presence*, not verdict:
+    an entry honestly reported `ok: false` named a command and closes, because
+    the demand that each declared command actually passed stays with the
+    `review_queue` door (docs/02), the backstop for whatever a close let
+    through. A `failure` or `partial` outcome is never asked at all, so an agent
+    in trouble can still close honestly and route a debrief.
     """
 
     attempt = await find_attempt(conn, attempt_ref)
@@ -392,6 +402,27 @@ async def complete(
                 f"attempt {attempt.id} was produced by {attempt.actor_id}; "
                 f"{actor_id} does not hold it",
                 details={"owner": attempt.actor_id, "caller": actor_id},
+            )
+    if outcome == "success":
+        # docs/06 `INCOMPLETE_VERIFICATION`: a success report must name every
+        # verification command this card declares. Placed after the idempotent
+        # early return above, so a retry of an already-closed attempt is never
+        # refused retroactively, and before `close_attempt` below, so the
+        # refusal stores nothing and the attempt stays leased: the actor runs
+        # the command it skipped and completes the same `attempt_id`. Presence,
+        # not verdict — an entry reported `ok: false` did name its command, and
+        # the all-ok demand belongs to the `review_queue` door (docs/02).
+        declared = declared_commands(card)
+        reported = {
+            str(item.get("cmd")) for item in (verification_results or []) if item.get("cmd")
+        }
+        missing = [cmd for cmd in declared if cmd not in reported]
+        if missing:
+            raise reject(
+                INCOMPLETE_VERIFICATION,
+                f"{card.key} declares verification commands this report does not cover: "
+                f"{missing}",
+                details={"missing": missing, "declared": declared},
             )
     settings = await resolve(conn, card.project_id)
     fields: dict[str, Any] = {"outcome": outcome}

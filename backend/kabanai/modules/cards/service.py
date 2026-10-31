@@ -870,6 +870,21 @@ async def lower_level(conn, *, card_ref: str, actor_id: str, to_level: int) -> C
     return await find_card(conn, card.id)
 
 
+def declared_commands(card: CardRow) -> list[str]:
+    """The verification commands this card declares (docs/03 `verification`).
+
+    One reader for the set both doors ask about. `attempts.service.complete`
+    refuses an `outcome=success` report that leaves one of these unmentioned
+    (docs/06 `INCOMPLETE_VERIFICATION`), and `move` into `review_queue` asks
+    each of them for an ok verdict on the closed attempt's report (02-rules).
+    The order is the card's own, so a refusal names a gap in the order the
+    refiner wrote it. Read off the row, never a setting: no command string
+    lives in config.
+    """
+
+    return [str(item["cmd"]) for item in json.loads(card.verification) if item.get("cmd")]
+
+
 async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str) -> CardRow:
     """One stage per card, moves through the docs/02 table only (docs/06)."""
 
@@ -953,7 +968,7 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
                 ILLEGAL_MOVE,
                 f"entering review_queue requires complete_attempt(outcome=success) for {card.key}",
             )
-        declared = [str(item["cmd"]) for item in json.loads(card.verification) if item.get("cmd")]
+        declared = declared_commands(card)
         reported = {
             str(item.get("cmd")): bool(item.get("ok"))
             for item in json.loads(closed.verification_results)
