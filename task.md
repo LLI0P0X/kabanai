@@ -218,18 +218,55 @@ server never runs git.
 
 M0 is merged, and so is the walk it was meant to prove:
 `docs/m0-cli-drive-through.md` records it, including the one place where the
-board and the git history disagree. M1 is in progress, worked on the board's own
-cards — KBN-2 (the bearer), KBN-3 (the loop tools), KBN-4 (lease expiry and the
-sweep), KBN-6 (payload caps) and KBN-7 (the declared boundaries) are `done` with
-their commits in `main`. What is left of M1 is the door's mount (KBN-1) and the
-claim race (KBN-5), then KBN-10's end-to-end acceptance.
+board and the git history disagree. Every card this board filed for M1 reads
+`done` (`uv run kabanai card list --project kabanai --stage done` counts them),
+and the live queue is a query, never a paragraph written into a file: the same
+verb with `--stage ready` answers who is next, and `git log --oneline` answers
+what has landed since this file was last written.
 
-KBN-1 is worth reading about before you write anything: the board has it `done`
-with its branch reported `merged` at a sha that is **not** an ancestor of
-`main`, and `main` mounts no MCP door. Nothing in the code lied — the `done` gate
-reads the ledger and the ledger believed a report (docs/07-mvp). That is the MVP
-trust model's cost stated in advance, and the repair is a git act plus an honest
-report, not a doc edit.
+The door is served, and you can read that off the tree rather than trust the
+sentence: `backend/kabanai/main.py` imports `Door` from `.mcp`, and
+`create_app()` appends `_DoorRoute(door.app, door.paths)` as the parent router's
+**last** route, so a bare `POST` on the path the door declares (`serving.mcp_path`)
+reaches it while every REST router keeps its own `405` and its own slash
+redirect. `git log -S'from .mcp import Door' -- backend/kabanai/main.py` names
+the commit that put the import in `main`: `25cbb26`, worked as KBN-10. Its review
+pass `ee4017e` replaced the `Mount` that commit wrote with the route it is now:
+a `Mount` at a declared path answers a bare `POST` with a `307` the client cannot
+follow, and a catch-all `Mount` at `/` puts the door in front of every route
+added after it. Read `_DoorRoute`'s docstring before touching the composition
+root — both halves of that mistake are written there — and `tests/test_mcp_door.py`
+holds the behavior.
+
+The KBN-1 story is history now, and history is why it is still worth reading
+before you write anything. The board closed KBN-1 on a `branch.reported` row that
+said `merged` at `d94f34dd1e56d97f43bb82c4a6c1d615f99b3fcc`;
+`git merge-base --is-ancestor d94f34dd1e56d97f43bb82c4a6c1d615f99b3fcc main`
+answers exit 1, so the card sat `done` on a merge that never happened. Nothing in
+the code lied — the `done` gate reads the ledger and the ledger believed a report
+(`docs/07-git-integration.md`, "MVP trust model"). That row now reads
+`abandoned` at the same sha, re-reported on 2026-10-29, and no branch of this
+checkout carries that sha: `git branch -a --contains <sha>` comes back empty.
+The mount this card owed
+landed with KBN-10 instead. That is the MVP trust model's cost stated in advance,
+and it was paid once: verify a report you did not write before you act on it,
+report `merged` only after the merge-base check, and remember that the repair was
+a git act plus an honest report, never a doc edit.
+
+What M1 still owes is the "Done when" of `docs/10-roadmap.md`, restated in this
+file's M1 section below. Three of its clauses are already proven by tests here:
+`tests/test_claim_race.py` (two claimants of one card, exactly one winner),
+`tests/test_lease_expiry.py` (a dead lease returns its card to `ready` with an
+auto `timeout` debrief) and `tests/test_debrief_routing.py` (a failure debrief
+routes an under-specified card back to `refinement`). The clause nobody has run
+is the human one: one manually started session — `.mcp.json` plus a scoped token
+— claiming a `ready` card and closing the attempt end to end. Nothing in this
+checkout starts the server for you: `uvicorn kabanai.main:app` is named in
+comments and in no doc, there is no `serve` verb beside the `kabanai` CLI, and
+`housekeeping` ticks only inside a running server process. And `git remote -v` is
+empty here, so the roadmap's word "pushes" is literally satisfiable only in a
+checkout that has one. None of that gap is a card's work: it is a hand-test, and
+it is the first thing to run.
 
 The scope text below is the original brief and still says "build M0, then M1";
 where it describes something already merged, treat it as the spec that code has
