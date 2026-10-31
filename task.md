@@ -218,11 +218,13 @@ server never runs git.
 
 M0 is merged, and so is the walk it was meant to prove:
 `docs/m0-cli-drive-through.md` records it, including the one place where the
-board and the git history disagree. Every card this board filed for M1 reads
-`done` (`uv run kabanai card list --project kabanai --stage done` counts them),
-and the live queue is a query, never a paragraph written into a file: the same
-verb with `--stage ready` answers who is next, and `git log --oneline` answers
-what has landed since this file was last written.
+board and the git history disagree. The live queue is a query, never a paragraph
+written into a file: `uv run kabanai card list --project kabanai --stage ready`
+answers who is waiting, and `git log --oneline` answers what has landed in
+`main` since this file was last written. Read the milestone state off
+`docs/10-roadmap.md` and off those commits: a card row carries no milestone
+column, and `card list` filters by project, stage, domain and limit alone, so a
+milestone total is not a question this board answers.
 
 The door is served, and you can read that off the tree rather than trust the
 sentence: `backend/kabanai/main.py` imports `Door` from `.mcp`, and
@@ -246,12 +248,11 @@ answers exit 1, so the card sat `done` on a merge that never happened. Nothing i
 the code lied — the `done` gate reads the ledger and the ledger believed a report
 (`docs/07-git-integration.md`, "MVP trust model"). That row now reads
 `abandoned` at the same sha, re-reported on 2026-10-29, and no branch of this
-checkout carries that sha: `git branch -a --contains <sha>` comes back empty.
-The mount this card owed
-landed with KBN-10 instead. That is the MVP trust model's cost stated in advance,
-and it was paid once: verify a report you did not write before you act on it,
-report `merged` only after the merge-base check, and remember that the repair was
-a git act plus an honest report, never a doc edit.
+checkout carries it: `git branch -a --contains <sha>` comes back empty. The
+mount KBN-1 owed arrived with KBN-10 instead. That is the MVP trust model's cost
+stated in advance, and it was paid once: verify a report you did not write
+before you act on it, report `merged` only after the merge-base check, and
+remember that the repair was a git act plus an honest report, never a doc edit.
 
 What M1 still owes is the "Done when" of `docs/10-roadmap.md`, restated in this
 file's M1 section below. Three of its clauses are already proven by tests here:
