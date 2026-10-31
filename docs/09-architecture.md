@@ -276,6 +276,18 @@ it, the project read cuts it, and both closed models still refuse an unknown key
 - The door's bearer is `authenticate` itself: `mcp/verifier.py` translates only the
   shape ("usable / not usable" → `401 invalid_token`), it does not re-implement a
   check (06-mcp-api: one service layer, `SCOPE_DENIED` stays a body, not a 401).
+- One presentation of a bearer, one service call: `actors.service.present` answers
+  the MCP `whoami` tool, REST's `GET /whoami`, and — the sibling of
+  `kabanai token issue` — `kabanai token whoami --token <bearer>` at the terminal,
+  which forwards that answer untouched so an actor working from a terminal can read
+  the level a claim will be gated against, the domains that narrow `next_task` and
+  its own live leases without a database door of its own. `scopes`, the per-project
+  role, level and domains are facts about the **bearer**, not the name: an actor can
+  hold several tokens with different scopes, so the verb presents the bearer it is
+  given and never picks one of an actor's tokens to answer. The CLI has no header to
+  carry a bearer, so the caller types it — visible in the local process list, a fact
+  about the transport, not a new secret-handling concept — and the refusal
+  `authenticate` gives the other doors, `UNKNOWN_TOKEN`, answers there too.
 - **SQLite pragmas are per connection.** `PRAGMA foreign_keys` is off by
   default for every new connection, so the pragma written at the top of the
   03 DDL shapes only the migration's own connection: it has to be issued where
