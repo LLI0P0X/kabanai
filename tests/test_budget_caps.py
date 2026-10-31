@@ -50,8 +50,10 @@ CAPS = ProjectSettings()  # the defaults every board starts from
 #: The CLI caller runs its own event loop, so these tests stay synchronous and
 #: read the board through `asyncio.run` around a helper (the pattern tests/
 #: test_migrations.py uses): `asyncio.run` cannot nest inside a running loop.
-#: `update_card` exists only as a service — the CLI has no field-edit verb, and
-#: the REST surface is read-only until M3 (docs/06).
+#: Field edits now answer at both doors — the MCP `update_card` tool and its
+#: terminal sibling `card update` (KBN-45) — and this file drives the one
+#: service function both doors call; the REST surface is read-only until M3
+#: (docs/06).
 async def _card_payload(card_ref: str, include_debriefs: int | None = None) -> str:
     async with readonly() as conn:
         return await payload(conn, card_ref=card_ref, include_debriefs=include_debriefs)

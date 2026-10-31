@@ -27,6 +27,7 @@ from ...core.errors import (
     CONFLICT,
     ILLEGAL_MOVE,
     LEVEL_REQUIRED,
+    MALFORMED_ARGUMENT,
     NOT_LEASE_HOLDER,
     STALE_LEASE,
     UNKNOWN_CARD,
@@ -342,9 +343,25 @@ async def update(
     (`stage.refinement`) may edit only `context_pointers` and `labels`;
     `min_level` moves up for agents and only a human may lower it (which
     resets the budget window, so the move is audited as `card.escalated` too).
+    A call naming no field is refused `MALFORMED_ARGUMENT` with the editable set
+    in `legal`, so neither door can answer success for an edit that changed
+    nothing (docs/06 `MALFORMED_ARGUMENT`, service case).
     """
 
     card = await find_card(conn, card_ref)
+    # An edit that names no field edited nothing, and the only other answer was
+    # success: a `card.updated` row listing no fields plus the `updated_at` bump
+    # `write_fields` always writes. The feed is the record of what changed, so
+    # that pair would be an audit row claiming a change that did not happen
+    # (docs/06 `MALFORMED_ARGUMENT`, service case). `legal` is the editable set,
+    # which is what the caller can act on; nothing below this line runs, so the
+    # transaction commits no column, no event and no bump.
+    if not fields:
+        raise reject(
+            MALFORMED_ARGUMENT,
+            "the update named no field, so there is nothing to edit",
+            legal=sorted(UPDATABLE),
+        )
     unknown = sorted(set(fields) - set(UPDATABLE))
     if unknown:
         raise reject(

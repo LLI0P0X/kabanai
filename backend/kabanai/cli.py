@@ -52,6 +52,9 @@ from .modules.cards.service import (
 from .modules.cards.service import (
     move as move_card,
 )
+from .modules.cards.service import (
+    update as update_card,
+)
 from .modules.gitops.service import ledger as branch_ledger
 from .modules.gitops.service import link as link_branch
 from .modules.gitops.service import report as report_branch
@@ -233,6 +236,25 @@ class _Parser:
         add.add_argument("--priority", type=int)
         add.add_argument("--min-level", type=int)
         add.add_argument("--domain")
+        upd = self.group("card").add_parser("update")
+        upd.add_argument("key")
+        upd.add_argument("--actor", required=True)
+        upd.add_argument("--title", help="edits title_en (same cap as card add)")
+        upd.add_argument("--description", help="edits description_en (same cap as card add)")
+        upd.add_argument(
+            "--acceptance", action="append", help="id|text|verify; the list replaces the column"
+        )
+        upd.add_argument(
+            "--verification", action="append", help="cmd|note; the list replaces the column"
+        )
+        upd.add_argument(
+            "--pointer", action="append", help="path|note; the list replaces the column"
+        )
+        upd.add_argument("--label", action="append", help="replaces the card's labels")
+        upd.add_argument("--docs-notes")
+        upd.add_argument("--priority", type=int)
+        upd.add_argument("--min-level", type=int, help="agents raise it; lowering is a human move")
+        upd.add_argument("--branch", help="the branch refinement recorded for this card")
         show = self.group("card").add_parser("show")
         show.add_argument("key")
         show.add_argument(
@@ -403,6 +425,73 @@ async def _card_add(conn, args: argparse.Namespace) -> object:
         domain=args.domain,
     )
     return {"key": row.key, "stage": row.stage, "min_level": row.min_level}
+
+
+def _update_fields(args: argparse.Namespace) -> dict:
+    """The field dict the typed flags name, built and nothing else (docs/09).
+
+    Only a flag the caller actually typed contributes a field, so an absent flag
+    edits nothing and a call that typed none contributes an empty dict — which
+    the service refuses `MALFORMED_ARGUMENT` with the editable set in `legal`
+    (docs/06 `MALFORMED_ARGUMENT`, service case), not a success the transport
+    could invent. The repeatable flags build the same lists `card add` builds and
+    store them the way `create` stores them: as JSON **text**, because that is how
+    docs/03 keeps `acceptance`, `verification`, `context_pointers` and `labels`,
+    and how `get_card_raw` and the payload render read them back. A list flag
+    **replaces** the column it names, exactly as the door's field does; no flag is
+    invented to name an empty list, so clearing a list column stays the door's.
+    """
+
+    fields: dict = {}
+    if args.title is not None:
+        fields["title_en"] = args.title
+    if args.description is not None:
+        fields["description_en"] = args.description
+    if (criteria := _acceptance(args.acceptance)) is not None:
+        fields["acceptance"] = json.dumps(criteria, ensure_ascii=False)
+    if (checks := _verification(args.verification)) is not None:
+        fields["verification"] = json.dumps(checks, ensure_ascii=False)
+    if (spots := _pointers(args.pointer)) is not None:
+        fields["context_pointers"] = json.dumps(spots, ensure_ascii=False)
+    if args.label is not None:
+        fields["labels"] = json.dumps(list(args.label), ensure_ascii=False)
+    if args.docs_notes is not None:
+        fields["docs_notes"] = args.docs_notes
+    if args.priority is not None:
+        fields["priority"] = args.priority
+    if args.min_level is not None:
+        fields["min_level"] = args.min_level
+    if args.branch is not None:
+        fields["branch"] = args.branch
+    return fields
+
+
+async def _card_update(conn, args: argparse.Namespace) -> object:
+    """The terminal sibling of `card add`: it repairs a card row through the
+    service the MCP `update_card` door already calls (docs/06 `update_card`).
+
+    One write path, and this is the fact the card exists to prove: the verb
+    resolves the actor, builds the field dict from the typed flags and calls
+    `cards.service.update` exactly once — the whitelist, the docs/06 level rules,
+    the raise-only `min_level` for agents, the title/description/payload caps and
+    the `canonical_hash` recompute all live in that one call, so this transport
+    carries **no level check of its own** and two guards cannot disagree. There is
+    no `--domain` flag and no `--reason`: a card's domain is fixed at creation
+    (docs/09), and an edit is not a stage move. The answer is the body the door
+    answers for the same edit — `{key, stage, fields}` — built the same way, from
+    the same dict the service annotated in place, so the two bodies can be
+    compared verbatim; a refusal reaches stderr with the same code, the same
+    `legal` and the same `details` the door renders.
+    """
+
+    fields = _update_fields(args)
+    card = await update_card(
+        conn,
+        card_ref=args.key,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        fields=fields,
+    )
+    return {"key": card.key, "stage": card.stage, "fields": sorted(fields)}
 
 
 async def _card_show(conn, args: argparse.Namespace) -> object:
@@ -640,6 +729,7 @@ VERBS: dict[tuple[str, str], Callable] = {
     ("token", "issue"): _token_issue,
     ("token", "whoami"): _token_whoami,
     ("card", "add"): _card_add,
+    ("card", "update"): _card_update,
     ("card", "show"): _card_show,
     ("card", "move"): _card_move,
     ("card", "comment"): _card_comment,

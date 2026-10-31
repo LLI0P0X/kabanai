@@ -31,10 +31,17 @@ class RejectionCode(StrEnum):
     (KBN-29): that list named nothing for an argument that does not fit the
     grammar the argument itself is declared with, so the hole was filled in
     docs/06 first and this entry cites that row rather than coining a name here.
-    It refuses the caller's own value — a reported verification result with no
-    verdict slot, or a verdict slot that is not a verdict — and its `details`
-    carry the rejected entry and the expected order, with `legal` carrying the
-    verdict words the slot accepts. `UNKNOWN_FLAG` and `UNKNOWN_LABEL` joined
+    It refuses the caller's own value, at whichever layer reads that argument's
+    grammar: a reported verification result with no verdict slot, or a verdict
+    slot that is not a verdict — its `details` carry the rejected entry and the
+    expected order, with `legal` carrying the verdict words the slot accepts —
+    and, since KBN-45 widened that Conventions row to the service case, an
+    `update_card` whose `fields` names no field. That second refusal holds the
+    card, so its `legal` is the editable set rather than a word list and its
+    `details` add nothing: the caller's fix is to name a field. No silent
+    success either way — the empty edit would otherwise write a `card.updated`
+    row listing no fields and bump `cards.updated_at` beside it.
+    `UNKNOWN_FLAG` and `UNKNOWN_LABEL` joined
     the same list on 2026-10-31 (KBN-43), named by the docs/06 Conventions
     paragraph before any handler answered with them: they name an unresolved
     *filter value* of `list_cards` rather than an id — `flag` against the
