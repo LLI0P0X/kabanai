@@ -241,6 +241,8 @@ class _Parser:
         lst.add_argument("--stage")
         lst.add_argument("--limit", type=int)
         lst.add_argument("--domain")
+        lst.add_argument("--label", help="only cards carrying this label (docs/06 list_cards)")
+        lst.add_argument("--flag", help="only cards carrying this flag (docs/06 list_cards)")
         say = self.group("card").add_parser("comment")
         say.add_argument("key")
         say.add_argument("--actor", required=True)
@@ -433,6 +435,8 @@ async def _card_list(conn, args: argparse.Namespace) -> object:
         project_ref=args.project,
         stage=args.stage,
         domain=args.domain,
+        label=args.label,
+        flag=args.flag,
         limit=args.limit,
     )
 

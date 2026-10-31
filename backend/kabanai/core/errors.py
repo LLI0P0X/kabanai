@@ -34,7 +34,14 @@ class RejectionCode(StrEnum):
     It refuses the caller's own value — a reported verification result with no
     verdict slot, or a verdict slot that is not a verdict — and its `details`
     carry the rejected entry and the expected order, with `legal` carrying the
-    verdict words the slot accepts. Nothing here was invented on this side of
+    verdict words the slot accepts. `UNKNOWN_FLAG` and `UNKNOWN_LABEL` joined
+    the same list on 2026-10-31 (KBN-43), named by the docs/06 Conventions
+    paragraph before any handler answered with them: they name an unresolved
+    *filter value* of `list_cards` rather than an id — `flag` against the
+    closed flag set of `flag_card`, `label` against the labels this project's
+    cards actually carry — and their `details` carry the rejected value and
+    the `known` list, with `legal` repeating it, the shape the flag refusals
+    of `cards.service.flag` already give. Nothing here was invented on this side of
     the wire: docs/06 reserves `NO_JOB` for the
     job services and says nothing answers it yet, so it stays out of this enum
     until those routes exist — an answer that fits nothing in this list is a
@@ -50,6 +57,8 @@ class RejectionCode(StrEnum):
     STALE_LEASE = "STALE_LEASE"
     UNKNOWN_CARD = "UNKNOWN_CARD"
     UNKNOWN_ATTEMPT = "UNKNOWN_ATTEMPT"
+    UNKNOWN_FLAG = "UNKNOWN_FLAG"
+    UNKNOWN_LABEL = "UNKNOWN_LABEL"
     BUDGET = "BUDGET"
     NOT_IMPLEMENTED = "NOT_IMPLEMENTED"
     UNKNOWN_TOKEN = "UNKNOWN_TOKEN"
@@ -71,6 +80,8 @@ NOT_LEASE_HOLDER = RejectionCode.NOT_LEASE_HOLDER
 STALE_LEASE = RejectionCode.STALE_LEASE
 UNKNOWN_CARD = RejectionCode.UNKNOWN_CARD
 UNKNOWN_ATTEMPT = RejectionCode.UNKNOWN_ATTEMPT
+UNKNOWN_FLAG = RejectionCode.UNKNOWN_FLAG
+UNKNOWN_LABEL = RejectionCode.UNKNOWN_LABEL
 BUDGET = RejectionCode.BUDGET
 NOT_IMPLEMENTED = RejectionCode.NOT_IMPLEMENTED
 UNKNOWN_TOKEN = RejectionCode.UNKNOWN_TOKEN

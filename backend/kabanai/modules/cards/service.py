@@ -30,6 +30,8 @@ from ...core.errors import (
     NOT_LEASE_HOLDER,
     STALE_LEASE,
     UNKNOWN_CARD,
+    UNKNOWN_FLAG,
+    UNKNOWN_LABEL,
     reject,
 )
 from ...core.limits import require_chars, require_tokens, require_words
@@ -65,6 +67,7 @@ from .models import (
 )
 from .repo import (
     delete_link,
+    distinct_labels,
     find,
     insert_card,
     insert_link,
@@ -1036,21 +1039,60 @@ async def list_stage(
     project_ref: str | None = None,
     stage: str | None = None,
     domain: str | None = None,
+    label: str | None = None,
+    flag: str | None = None,
     limit: int | None = None,
 ) -> list[CardRow]:
     """docs/06 `list_cards` selection: the queue in queue order, blocked cards
     dropped from the live stages (`unblocked_only=true`, always), narrowed by
-    domain and cut at `limit` — the queue's own order decides what a cut keeps.
+    domain, label and flag, and cut at `limit` — the queue's own order decides
+    what a cut keeps. Filters narrow the queue, they never replace it: the
+    exclusion above and the repo's queue ordering run regardless of any filter,
+    and `limit` cuts what survives all of them.
+
+    The two name filters resolve against sets the board knows, each refused by
+    its own code (06-conventions) rather than answered with an empty list:
+    `flag` against the closed set `flag_card` writes — `blocked_by` is a link,
+    not a flag (02-rules), so it is not filterable and the exclusion above is
+    exactly where that fact decides — and `label` against the labels this
+    project's cards actually carry, M1 keeping no label registry to resolve
+    against. A label resolves **before** anything narrows, so an unresolved
+    name refuses even when some other filter would have emptied the answer; a
+    name that resolves but survives no filter answers the empty list, because
+    that is a true fact about the board while an unresolved name is a typo.
     """
 
     project_id = None
     if project_ref is not None:
         project_id = (await find_project(conn, project_ref)).id
+    if label is not None:
+        known = await distinct_labels(conn, project_id=project_id)
+        if label not in known:
+            raise reject(
+                UNKNOWN_LABEL,
+                f"label {label} is carried by no card here; the labels this "
+                f"board knows are {known}",
+                legal=known,
+                details={"label": label, "known": known},
+            )
+    if flag is not None and flag not in FLAG_KEYS:
+        raise reject(
+            UNKNOWN_FLAG,
+            f"flag {flag} is not defined; the flags this board writes are "
+            f"{sorted(FLAG_KEYS)} (`blocked_by` is a link, not a flag, and a "
+            "card an open link holds is already out of the answer)",
+            legal=sorted(FLAG_KEYS),
+            details={"flag": flag, "known": sorted(FLAG_KEYS)},
+        )
     rows = await list_cards(conn, project_id=project_id, stage=stage)
     if stage in ("ready", "in_progress", "review_queue", "in_review"):
         rows = [row for row in rows if not await blocking_open(conn, row.id)]
     if domain is not None:
         rows = [row for row in rows if row.domain == domain]
+    if label is not None:
+        rows = [row for row in rows if label in json.loads(row.labels)]
+    if flag is not None:
+        rows = [row for row in rows if json.loads(row.flags).get(flag)]
     return rows[:limit] if limit is not None else rows
 
 
@@ -1060,12 +1102,15 @@ async def list_rows(
     project_ref: str | None = None,
     stage: str | None = None,
     domain: str | None = None,
+    label: str | None = None,
+    flag: str | None = None,
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     """docs/06 `list_cards` rows: compact, and never a description.
 
     The queue is what an agent scans before it picks, so the columns it selects on
     are the whole answer — descriptions belong to `get_card`, one card at a time.
+    Both doors call this one function; neither builds rows of its own.
     """
 
     return [
@@ -1081,6 +1126,8 @@ async def list_rows(
             project_ref=project_ref,
             stage=stage,
             domain=domain,
+            label=label,
+            flag=flag,
             limit=limit,
         )
     ]

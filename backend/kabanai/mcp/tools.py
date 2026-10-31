@@ -238,12 +238,17 @@ async def list_cards(
     limit: int,
     stage: str | None = None,
     domain: str | None = None,
+    label: str | None = None,
+    flag: str | None = None,
 ) -> dict[str, object]:
     """docs/06 `list_cards`: compact rows, never descriptions.
 
     `limit` is required (docs/06 lists it with no `?`) so a scan has an end the caller
     chose; blocked cards are already dropped from the live stages, which is why the doc
     states `unblocked_only=true` as behavior rather than as a knob to turn off.
+    `label` and `flag` narrow the same queue the row describes (one value each), and
+    an unresolved name is refused `UNKNOWN_LABEL` / `UNKNOWN_FLAG` by the service —
+    this handler forwards, it builds neither rows nor rules.
     """
 
     try:
@@ -255,6 +260,8 @@ async def list_cards(
                     project_ref=project,
                     stage=stage,
                     domain=domain,
+                    label=label,
+                    flag=flag,
                     limit=limit,
                 )
             }

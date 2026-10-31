@@ -72,6 +72,28 @@ async def list_cards(
     return [CardRow(**hit._asdict()) for hit in await conn.execute(stmt)]
 
 
+async def distinct_labels(conn, *, project_id: str | None = None) -> list[str]:
+    """Every label some card here carries, sorted and deduped (docs/06 `list_cards`).
+
+    M1 keeps no label registry, so "known to this build" can only be read off the
+    rows: a `list_cards` filter naming a label has nothing else to resolve against,
+    and the refusal for an unresolved one has to carry this same list (the `known`
+    list of 06-conventions) or the caller is sent off guessing. The JSON parse lives
+    here because the column read lives here (docs/09: repo owns the SQL); no JSON
+    function appears in the statement, because that would be a driver dialect and
+    the deployment store is PostgreSQL (09-Stack). Unscoped (no project) is the
+    same scope the listing itself takes: the labels of every project it reads.
+    """
+
+    stmt = select(CARDS.c.labels)
+    if project_id is not None:
+        stmt = stmt.where(CARDS.c.project_id == project_id)
+    found: set[str] = set()
+    for hit in await conn.execute(stmt):
+        found.update(str(label) for label in json.loads(hit[0]))
+    return sorted(found)
+
+
 async def insert_card(
     conn,
     *,
