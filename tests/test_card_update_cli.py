@@ -411,7 +411,7 @@ def test_a_list_flag_replaces_the_column_it_names(played, call) -> None:
     it too — anything else (appending, merging) would make the two doors write
     different rows for one intent. The stored shape is the same JSON text
     `card add` writes, which is why `get_card_raw` parses it back as a list. The
-    asymmetry is proven from the door side: `{"labels": []}` clears the column
+    asymmetry is proven from the door side: `{"labels": "[]"}` clears the column
     there, and no terminal flag can name a list that is given but empty — the
     board records that gap rather than inventing a `--clear` to hide it.
     """
