@@ -44,7 +44,7 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `get_attempts` | 1 | `{card_key, limit?}` → debrief history (for archaeology) |
 | `update_card` | refiner fields: 2 | `{card_key, fields}` — L1 may update only `context_pointers`, `labels`. L2 may update spec fields (`title_en`, `description_en`, `acceptance`, `verification`, `docs_notes`, `priority`, `min_level` (up only — lowering requires human), `branch`). An update that names **no field** is refused `MALFORMED_ARGUMENT` with the editable set in `legal` (06-conventions): an edit that named nothing changed nothing, and the only alternative answer is a `card.updated` row listing no fields plus an `updated_at` bump — an audit row claiming a change that did not happen. The same edit answers at the human-side door: `kabanai card update <key> --actor <name>`, whose flags map onto the fields this row names one for one (`09-server-internals` states that mapping, because the CLI grammar has no table anywhere in these docs), each repeatable flag keeping the shape the same flag has on `kabanai card add`. The verb builds that field dict and calls `cards.service.update` — the one function every edit in this row goes through, and the same call this door makes — so it carries no level check of its own: one guard below both doors is the whole point of the sibling. Both answer `{key, stage, fields}`, so the two answers can be compared verbatim for one edit, and a refusal reaches either door with the same code and the same `details`. A terminal list flag **replaces** the column it names, exactly as this row's field does: naming two `--label` flags sets the card's labels to exactly those two. Both doors carry the four list columns (`acceptance`, `verification`, `context_pointers`, `labels`) as JSON **text** — that is the shape docs/03 stores, `kabanai card add` writes and `get_card_raw` parses back into a list — so this row's `fields` value for a list edit is itself JSON text (`{"labels": "[]"}`), and a terminal flag builds the same text. The terminal cannot type a list that is given but empty, so clearing `labels`, `context_pointers`, `acceptance` or `verification` to `[]` stays this door's alone — an asymmetry the board records rather than invents a `--clear` to close |
 | `move_stage` | stage-dependent (02 table) | `{card_key, to, reason}` — validated against the state machine; illegal move → error with the legal set. Entering `in_progress` belongs to the mover's own live lease (02-rules), and a card an open `blocked_by` link holds back is refused there with exactly the refusal `claim_task` types above: `ILLEGAL_MOVE`, every blocker named **by card key** in the message and in `details.blocked_by` — the ids the link rows hold stay internal, because a caller of this door has no use for them. `reason` is prose the caller states, so it is capped by `limits.reason_chars` (`BUDGET` with the measured length and the cap, never a shortened reason kept on the row) |
-| `complete_attempt` | 1 | `{attempt_id, outcome, verification_results?: [{cmd, ok, output_ref}], pointers?}` → closes attempt with `status=completed`; `outcome=success` + verification commands present requires all-ok results to enter `review_queue` |
+| `complete_attempt` | 1 | `{attempt_id, outcome, verification_results?: [{cmd, ok, output_ref}], pointers?}` → closes attempt with `status=completed`; `outcome=success` + verification commands present requires all-ok results to enter `review_queue`. An `outcome=success` report that never **names** a command this card's `verification` column declares is refused `INCOMPLETE_VERIFICATION` **before the attempt row closes**: the message names the uncovered commands, `details` carry `missing` and `declared` — the same pair the `review_queue` door names on entry (02-rules) — and the attempt stays **live**, so the actor runs what it skipped and completes *the same attempt* instead of costing the card a second one. Nothing amends the report of a completed attempt afterwards — that row is the record idempotency keys on — which is exactly why the refusal belongs at the close and not later. Only `success` is asked: a `failure` or `partial` report closes without covering the declared set, because the honest way out of trouble is a closed attempt plus a debrief (02-routing), and a command **reported failing** is a command named, so it closes; the all-ok demand stays where it was, the `review_queue` door, which remains the backstop for a report that was true at close and went stale. The declared set is read off the card row, never from a setting: no command string lives in config |
 | `post_debrief` | 1 | `{attempt_id, failure_class, summary (within `limits.debrief_summary_tokens`), pointers, suggestion?}` → closes attempt as failure, applies routing (02 table) |
 | `add_comment` | 1 | `{card_key, text}` → event `comment.added` |
 | `flag_card` | 1 to set, human to clear `needs_human` | `{card_key, set?: {needs_human, risk, suggest_split, blocked_by: card_key}, clear?: [needs_human\|risk\|suggest_split]}` — `clear` takes flags only; a `blocked_by` written through `set` is removed by `unlink_card`, because a flag and a link are different rows |
@@ -75,7 +75,9 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   collides with state already recorded — duplicate name, self-referencing
   branch base, a link that would duplicate or strand), `MALFORMED_ARGUMENT` (a
   value the caller typed does not fit the grammar that argument is declared
-  with), and `BUSY` (the store
+  with), `INCOMPLETE_VERIFICATION` (an
+  `outcome=success` report that leaves a command this card declares out of it —
+  the paragraph below) and `BUSY` (the store
   would not hand over its write lock within `database.busy_timeout_ms`, so the
   service read no board state at all and can name nothing about the card: the
   caller's move is to run the same call again, not to edit anything — the
@@ -135,6 +137,27 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   already give (06-tools). Reusing `ILLEGAL_MOVE` for an unresolved filter
   name was considered and rejected: a read moves nothing, and a code that
   names a move would make the caller look for a move to undo.
+  `INCOMPLETE_VERIFICATION` refuses neither an
+  argument's grammar nor the store but the *coverage of a report*: the caller
+  stated `outcome=success`, and its `verification_results` never name a command
+  this card's `verification` column declares. Unlike the transport case of
+  `MALFORMED_ARGUMENT`, this refusal read board state — the card row and the
+  report side by side — so its `details` can carry facts the caller acts on:
+  `missing`, the declared commands the report does not mention, and `declared`,
+  the card's own set, which is the pair the `review_queue` entry gate names
+  (02-rules). It answers **before** the attempt row is written closed, so the
+  lease stays live and the actor completes *the same* `attempt_id` with the
+  full report: a completed attempt is the audit record the idempotency rule
+  below keys on, and no verb amends its report afterwards, so a gap caught
+  after the close costs the card a whole second attempt while the same gap
+  caught here costs only the command it skipped. Only `outcome=success` is
+  asked; `failure` and `partial` close uncovered on purpose (02-routing), and
+  what is asked is presence, not verdict — a command reported with `ok: false`
+  was named honestly and closes, because the demand that each declared command
+  actually *passed* belongs to the `review_queue` door, which stays the
+  backstop for whatever a close let through. Reusing `ILLEGAL_MOVE` for it was
+  considered and rejected: the caller's fix is to run a command and re-send the
+  same call, not to undo a move.
 - **Idempotency**: `complete_attempt`, `post_debrief` and `heartbeat` are
   idempotent per `(attempt_id)` — safe to retry after a network failure, and a
   second call on an already-closed attempt answers the same thing the first
