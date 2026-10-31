@@ -68,8 +68,9 @@ examples, not the boundary: a word missing from the list is neither
 automatically prose nor automatically a name, and the test above decides it —
 one occurrence at a time, because the same word can go either way. Where a word
 is both an ordinary noun and a system name, the sentence decides: about the
-mechanism this repository runs, the source form stays; about the thing in the
-world, the word is translated. Backticks are not evidence, and nothing here
+mechanism this repository runs now or the docs specify to run, the source form
+stays; about the thing in the world, the word is translated. Backticks are not
+evidence, and nothing here
 turns on formatting: the English typesets inconsistently (`docs/10-roadmap.md`
 writes heartbeat and housekeeping as bare prose words while
 `housekeeping.tick_s` is a real setting key), so a formatting test would send a
