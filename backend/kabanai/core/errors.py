@@ -38,9 +38,28 @@ class RejectionCode(StrEnum):
     and, since KBN-45 widened that Conventions row to the service case, an
     `update_card` whose `fields` names no field. That second refusal holds the
     card, so its `legal` is the editable set rather than a word list and its
-    `details` add nothing: the caller's fix is to name a field. No silent
+    `details` add nothing: the caller's fix is to name a field. A third case,
+    named by that Conventions paragraph on 2026-10-31 (KBN-46), is a `fields`
+    value for one of the four list columns that is a real list instead of JSON
+    text, or text that parses into a shape docs/03 does not declare for that
+    column; it raises before `write_fields` runs, and its `details` carry
+    `field`, `expected` and `received` with no `legal` — the field is named
+    right, only its value is wrong. No silent
     success either way — the empty edit would otherwise write a `card.updated`
     row listing no fields and bump `cards.updated_at` beside it.
+    `MALFORMED_COLUMN` joined the
+    same list on 2026-10-31 (KBN-46), named by a docs/06 Conventions paragraph
+    of its own before any service answered with it: it is the read side of that
+    same fact, the JSON text a card column already holds not parsing into the
+    shape docs/03 declares for it. Reusing `MALFORMED_ARGUMENT` was considered
+    and rejected — this refusal is not about the caller's argument, which was
+    fine, and that code would send the caller back over a call that needs no
+    change — as was `ILLEGAL_MOVE`, since nothing here is a move to undo. Its
+    `details` carry the `card` and the `column`, which is what the caller
+    repairs: a replacement `update_card` carrying well-formed text for that
+    column, because a replacement writes no reading of the value it overwrites.
+    A read never hands back broken text in a list's place, and never leaves the
+    column out of the answer.
     `UNKNOWN_FLAG` and `UNKNOWN_LABEL` joined
     the same list on 2026-10-31 (KBN-43), named by the docs/06 Conventions
     paragraph before any handler answered with them: they name an unresolved
@@ -88,6 +107,7 @@ class RejectionCode(StrEnum):
     CONFLICT = "CONFLICT"
     BUSY = "BUSY"
     MALFORMED_ARGUMENT = "MALFORMED_ARGUMENT"
+    MALFORMED_COLUMN = "MALFORMED_COLUMN"
     INCOMPLETE_VERIFICATION = "INCOMPLETE_VERIFICATION"
 
 
@@ -112,6 +132,7 @@ SCOPE_DENIED = RejectionCode.SCOPE_DENIED
 CONFLICT = RejectionCode.CONFLICT
 BUSY = RejectionCode.BUSY
 MALFORMED_ARGUMENT = RejectionCode.MALFORMED_ARGUMENT
+MALFORMED_COLUMN = RejectionCode.MALFORMED_COLUMN
 INCOMPLETE_VERIFICATION = RejectionCode.INCOMPLETE_VERIFICATION
 
 

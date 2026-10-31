@@ -42,7 +42,8 @@ file pins:
   illegal-field refusal carries, which is the proof both refusals read one set.
 
 The asymmetry the docs record instead of closing is proven from the door side:
-`fields {"labels": []}` clears the column at the door, while the terminal cannot
+`fields {"labels": "[]"}` clears the column — as **text**, the encoding docs/06
+picked and the only one the service accepts (KBN-46) — while the terminal cannot
 type a list that is given but empty, so no `--clear` flag exists and none is
 invented.
 

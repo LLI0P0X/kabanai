@@ -44,6 +44,7 @@ from .modules.cards.service import (
     comment,
     find_card,
     list_rows,
+    parse_column,
     payload,
 )
 from .modules.cards.service import (
@@ -519,8 +520,13 @@ async def _card_show(conn, args: argparse.Namespace) -> object:
         "min_level": row.min_level,
         "domain": row.domain,
         "title": row.title_en,
-        "labels": json.loads(row.labels),
-        "flags": json.loads(row.flags),
+        # The two JSON columns this projection carries are parsed by the service
+        # parse, not by the transport: stored text that will not parse answers
+        # `MALFORMED_COLUMN` naming the card and the column, at this door as at
+        # the MCP one, and never a traceback out of the terminal (docs/06
+        # 06-conventions, KBN-46).
+        "labels": parse_column("labels", row.labels, card_key=row.key),
+        "flags": parse_column("flags", row.flags, card_key=row.key),
         "branch": row.branch,
     }
 

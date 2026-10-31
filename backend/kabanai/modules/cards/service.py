@@ -28,11 +28,13 @@ from ...core.errors import (
     ILLEGAL_MOVE,
     LEVEL_REQUIRED,
     MALFORMED_ARGUMENT,
+    MALFORMED_COLUMN,
     NOT_LEASE_HOLDER,
     STALE_LEASE,
     UNKNOWN_CARD,
     UNKNOWN_FLAG,
     UNKNOWN_LABEL,
+    Rejected,
     reject,
 )
 from ...core.limits import require_chars, require_tokens, require_words
@@ -132,10 +134,143 @@ JSON_COLUMNS = frozenset(
 )
 
 
-def _items(value: str) -> list:
-    """A JSON-list column read as its items (the columns hold JSON as text)."""
+#: The grammar docs/03 gives the four *list* columns, read at the one write path
+#: that edits them. That file's DDL comments stay the authority — `labels TEXT
+#: NOT NULL DEFAULT '[]' -- JSON array of strings`, `acceptance --
+#: [{id,text,verify}]`, `verification -- [{cmd, note}]`, `context_pointers --
+#: [{path,note}]` — and this table restates each shape as the words a refusal
+#: names it with. The required keys are exactly the ones the payload render
+#: indexes below (`_criterion`, `_command`, `_pointer`), which is why they are
+#: required: a stored item missing one is a row whose next read has no answer
+#: but a crash, on a card whose write answered success. The optional tail
+#: (`verify`, `note`) stays optional, exactly as `card add` leaves it, and the
+#: columns stay JSON-as-text — real JSON columns are the Postgres migration's
+#: decision (docs/09 Stack), not this guard's.
+LIST_COLUMNS: Mapping[str, Mapping[str, Any]] = {
+    "labels": {"expected": "a JSON array of strings", "item": str, "keys": ()},
+    "acceptance": {
+        "expected": 'a JSON array of objects, each with "id" and "text" '
+        '(and an optional "verify")',
+        "item": dict,
+        "keys": ("id", "text"),
+    },
+    "verification": {
+        "expected": 'a JSON array of objects, each with "cmd" (and an optional "note")',
+        "item": dict,
+        "keys": ("cmd",),
+    },
+    "context_pointers": {
+        "expected": 'a JSON array of objects, each with "path" (and an optional "note")',
+        "item": dict,
+        "keys": ("path",),
+    },
+}
 
-    return json.loads(value)
+
+def _shape_refusal(column: str, value: Any, why: str) -> Rejected:
+    """The docs/06 `MALFORMED_ARGUMENT` service case for a badly shaped list column.
+
+    Its `details` carry the three facts the caller can act on — which field it
+    sent, the shape docs/03 gives that column, and the value it sent — and it
+    carries no `legal`, because the field is named right and only its value is
+    wrong (06-conventions).
+    """
+
+    return reject(
+        MALFORMED_ARGUMENT,
+        f"the {column} of an update is carried as JSON text, and this one {why}",
+        details={
+            "field": column,
+            "expected": LIST_COLUMNS[column]["expected"],
+            "received": value,
+        },
+    )
+
+
+def require_list_shape(column: str, value: Any) -> None:
+    """One list column's docs/03 grammar, read before anything of the edit is written.
+
+    docs/06 (06-conventions, KBN-46): a real list where text belongs, text that
+    is not JSON, and JSON that parses into another shape are refused alike. The
+    two answers this guard replaces each store a row the board cannot read back —
+    a driver handed a value it cannot bind, or a column holding text the next
+    read cannot parse — and this module's own render indexes these very keys
+    while measuring `limits.card_payload_tokens`, so a stored item missing one
+    crashes the reading of a card whose writing answered success.
+    """
+
+    shape = LIST_COLUMNS[column]
+    if not isinstance(value, str):
+        raise _shape_refusal(column, value, f"is a real {type(value).__name__}, not JSON text")
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise _shape_refusal(column, value, "is not JSON text at all") from exc
+    if not isinstance(parsed, list):
+        raise _shape_refusal(column, value, "parses to something other than an array")
+    for item in parsed:
+        if not isinstance(item, shape["item"]):
+            kind = "a string" if shape["item"] is str else "an object"
+            raise _shape_refusal(column, value, f"holds an item that is not {kind}")
+        missing = [named for named in shape["keys"] if named not in item]
+        if missing:
+            raise _shape_refusal(
+                column, value, f"holds an item missing {', '.join(missing)}"
+            )
+
+
+def parse_column(column: str, text: Any, *, card_key: str) -> Any:
+    """A JSON column stored as text (docs/03), parsed on the way out.
+
+    The read path keeps parsing what it is handed — this is that parse, and the
+    only one — but stored text that will not parse is refused by name: docs/06
+    `MALFORMED_COLUMN` (06-conventions, KBN-46). The two other answers are closed
+    to this board: a traceback out of a service, and the same ask answered with
+    the column quietly left out (an omitted `VERIFICATION` would show an agent a
+    card with no declared gate, which is the column the `review_queue` entry gate
+    reads, docs/02). `details` carry the `card` and the `column` — the pair the
+    caller repairs with a replacement `update_card` carrying well-formed text,
+    since a replacement writes no reading of the value it overwrites.
+    """
+
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise reject(
+            MALFORMED_COLUMN,
+            f"the {column} column of this card holds text that does not parse as "
+            "the JSON docs/03 declares for it",
+            details={"card": card_key, "column": column},
+        ) from exc
+
+
+def _list_column(column: str, text: Any, *, card_key: str) -> list:
+    """A JSON-list column read as its items (the columns hold JSON as text).
+
+    The same docs/03 shape `require_list_shape` demands of a write is what this
+    read accepts: an object stored where an array belongs, an item of the wrong
+    kind, and an item missing a key the render indexes are all the same
+    unreadable state, and each of them answers `MALFORMED_COLUMN` naming the card
+    and the column instead of a `KeyError` out of the renderer (docs/06
+    06-conventions, KBN-46).
+    """
+
+    shape = LIST_COLUMNS[column]
+    parsed = parse_column(column, text, card_key=card_key)
+    unreadable = reject(
+        MALFORMED_COLUMN,
+        f"the {column} column of this card does not hold the shape docs/03 declares "
+        "for it",
+        details={"card": card_key, "column": column},
+    )
+    if not isinstance(parsed, list):
+        raise unreadable
+    for item in parsed:
+        if not isinstance(item, shape["item"]) or any(
+            named not in item for named in shape["keys"]
+        ):
+            raise unreadable
+    return parsed
 
 
 def _pointer(pointer: dict) -> str:
@@ -192,13 +327,13 @@ def _payload_lines(row: Mapping[str, Any], *, key: str, blockers: list[str]) -> 
     ]
     if row["docs_notes"]:
         lines.append(f"DOCS: {row['docs_notes']}")
-    pointers = _items(row["context_pointers"])
+    pointers = _list_column("context_pointers", row["context_pointers"], card_key=key)
     if pointers:
         lines.append("CONTEXT: " + ", ".join(_pointer(pointer) for pointer in pointers))
-    acceptance = _items(row["acceptance"])
+    acceptance = _list_column("acceptance", row["acceptance"], card_key=key)
     if acceptance:
         lines.append("ACCEPTANCE: " + " | ".join(_criterion(item) for item in acceptance))
-    verification = _items(row["verification"])
+    verification = _list_column("verification", row["verification"], card_key=key)
     if verification:
         lines.append("VERIFICATION: " + " && ".join(_command(step) for step in verification))
     if row["branch"]:
@@ -345,7 +480,11 @@ async def update(
     resets the budget window, so the move is audited as `card.escalated` too).
     A call naming no field is refused `MALFORMED_ARGUMENT` with the editable set
     in `legal`, so neither door can answer success for an edit that changed
-    nothing (docs/06 `MALFORMED_ARGUMENT`, service case).
+    nothing (docs/06 `MALFORMED_ARGUMENT`, service case). A value for one of the
+    four list columns is refused by the same code when it is not the shape that
+    column holds as JSON text — the shape docs/03 declares and the table below
+    restates — and it is refused here, at the one call both doors share, before
+    any column is written.
     """
 
     card = await find_card(conn, card_ref)
@@ -370,6 +509,18 @@ async def update(
             "flags through flag, the assignee mirror through claim",
             legal=sorted(UPDATABLE),
         )
+    # The four list columns are carried as JSON *text* by both doors (docs/06
+    # `update_card`, KBN-45), and docs/03 types what that text must parse to. The
+    # shape is read here rather than at a door because this is the one function
+    # every edit in that row goes through, so one guard covers both doors — and
+    # it is read *before* anything below runs: a real list would reach the driver
+    # as a value it cannot bind, and text that parses into another shape would
+    # store a row this module's own render cannot read back (it indexes `id` and
+    # `text`, `cmd` and `path` while measuring `limits.card_payload_tokens`). A
+    # refused value stores nothing at all: no column, no `card.updated` event and
+    # no `updated_at` bump (docs/06 `MALFORMED_ARGUMENT`, service case).
+    for column in sorted(LIST_COLUMNS.keys() & fields.keys()):
+        require_list_shape(column, fields[column])
     settings = await resolve(conn, card.project_id)
     level = await agent_level(conn, project_id=card.project_id, actor_id=actor_id)
     refiner = settings.stage.refinement
@@ -819,7 +970,7 @@ async def raw(conn, *, card_ref: str) -> dict[str, Any]:
     card = await find_card(conn, card_ref)
     fields = card.model_dump(mode="json")
     for column in sorted(JSON_COLUMNS & fields.keys()):
-        fields[column] = json.loads(fields[column])
+        fields[column] = parse_column(column, fields[column], card_key=card.key)
     return {
         **fields,
         "links": [row.model_dump(mode="json") for row in await links_of(conn, card_id=card.id)],
@@ -879,10 +1030,14 @@ def declared_commands(card: CardRow) -> list[str]:
     each of them for an ok verdict on the closed attempt's report (02-rules).
     The order is the card's own, so a refusal names a gap in the order the
     refiner wrote it. Read off the row, never a setting: no command string
-    lives in config.
+    lives in config. A `verification` column that does not hold the docs/03
+    shape answers `MALFORMED_COLUMN` naming the card and the column, because an
+    unreadable declared set is not an empty one: both readers above would report
+    a card with no gate to cover (docs/06 06-conventions, KBN-46).
     """
 
-    return [str(item["cmd"]) for item in json.loads(card.verification) if item.get("cmd")]
+    damaged = _list_column("verification", card.verification, card_key=card.key)
+    return [str(item["cmd"]) for item in damaged]
 
 
 async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str) -> CardRow:
