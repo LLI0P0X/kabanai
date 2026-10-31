@@ -50,6 +50,7 @@ from .modules.cards.service import (
 from .modules.cards.service import (
     move as move_card,
 )
+from .modules.gitops.service import ledger as branch_ledger
 from .modules.gitops.service import link as link_branch
 from .modules.gitops.service import report as report_branch
 from .modules.projects.service import create_project, find_project
@@ -65,6 +66,7 @@ READ_ONLY = frozenset(
         ("card", "list"),
         ("attempt", "current"),
         ("attempt", "history"),
+        ("branch", "show"),
         ("events", "show"),
     }
 )
@@ -282,6 +284,8 @@ class _Parser:
         rep.add_argument("state")
         rep.add_argument("sha", nargs="?")
         rep.add_argument("--actor", required=True)
+        shown = self.group("branch").add_parser("show")
+        shown.add_argument("key")
 
         show = self.group("events").add_parser("show")
         show.add_argument("--project")
@@ -531,6 +535,27 @@ async def _branch_report(conn, args: argparse.Namespace) -> object:
     return {"branch": row.branch, "status": row.status, "head_sha": row.head_sha}
 
 
+async def _branch_show(conn, args: argparse.Namespace) -> object:
+    """The ledger as the `done` gate sees it: one entry per linked branch.
+
+    Same service call as the gate and as MCP `get_branch` (docs/09: one write
+    path, one read path). A card that linked no branch answers `[]` — a true
+    fact about that card; a key no card answers is refused `UNKNOWN_CARD` by
+    `find_card`, with the key in `details`, never an empty list.
+    """
+
+    return [
+        {
+            "branch": row.branch,
+            "base": row.base,
+            "state": row.status,
+            "head_sha": row.head_sha,
+            "reported_at": row.reported_at,
+        }
+        for row in await branch_ledger(conn, card_ref=args.key)
+    ]
+
+
 async def _events_show(conn, args: argparse.Namespace) -> object:
     rows = await feed(
         conn,
@@ -574,6 +599,7 @@ VERBS: dict[tuple[str, str], Callable] = {
     ("attempt", "history"): _attempt_history,
     ("branch", "link"): _branch_link,
     ("branch", "report"): _branch_report,
+    ("branch", "show"): _branch_show,
     ("events", "show"): _events_show,
 }
 

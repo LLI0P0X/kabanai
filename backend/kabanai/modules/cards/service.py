@@ -222,7 +222,12 @@ def _payload_text(
 async def find_card(conn, ref: str) -> CardRow:
     found = await find(conn, ref)
     if found is None:
-        raise reject(UNKNOWN_CARD, f"no card {ref}")
+        # docs/06-conventions: a refusal's `details` carry what the caller can
+        # act on, and an unknown key's actionable fact is exactly the key it
+        # named wrong. KBN-41 made this explicit at the door: `get_branch` must
+        # answer `UNKNOWN_CARD` naming the key, never an empty ledger an
+        # unverified name could be mistaken for.
+        raise reject(UNKNOWN_CARD, f"no card {ref}", details={"card": ref})
     return found
 
 

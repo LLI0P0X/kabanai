@@ -15,7 +15,7 @@ docs name as the contract.
 `TOOLS` is the registry the door installs, in the order of the docs/06 table. The four
 declared boundaries of that table (`create_subtask`, `split_card`, `record_review`,
 `request_merge`) are installed as well, so a client discovers the boundary instead of
-guessing that a missing tool is a bug: 17 tools act and 4 answer the named refusal
+guessing that a missing tool is a bug: 18 tools act and 4 answer the named refusal
 without reading the board.
 """
 
@@ -36,6 +36,7 @@ from ..modules.attempts.service import post_debrief as file_debrief
 from ..modules.cards.service import comment, find_card, flag, list_rows, payload, raw, unlink
 from ..modules.cards.service import move as move_card
 from ..modules.cards.service import update as write_fields_through
+from ..modules.gitops.service import ledger as ledger_of
 from ..modules.gitops.service import link as link_branch_of
 from ..modules.gitops.service import report as report_of
 from ..modules.projects.service import find_project
@@ -525,6 +526,39 @@ async def report_branch_state(
         return refusal(exc)
 
 
+async def get_branch(card_key: str) -> dict[str, object]:
+    """docs/06 `get_branch`: what the ledger says about this card's branches.
+
+    The rows the `done` gate will judge, read back by the actor about to be
+    judged by them (docs/02): `gitops.service.ledger`, the call the REST door
+    and the gate's own reading sit on — one query path, no second SQL. A card
+    with stacked branches (docs/07) answers every row, in branch-name order; a
+    card that never linked one answers the empty list, because that is a true
+    fact about that card. A key no card answers is `UNKNOWN_CARD` naming the
+    key — `find_card` refuses before any ledger read — never an empty answer,
+    which is already the answer for "no branches". Nothing here probes a
+    repository: the state on a row is what `report_branch_state` was told.
+    """
+
+    try:
+        async with readonly() as conn:
+            await _actor_on_card(conn, card_key)
+            return {
+                "branches": [
+                    {
+                        "branch": row.branch,
+                        "base": row.base,
+                        "state": row.status,
+                        "head_sha": row.head_sha,
+                        "reported_at": row.reported_at,
+                    }
+                    for row in await ledger_of(conn, card_ref=card_key)
+                ]
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
 def _boundary(name: str, builds: str) -> dict[str, object]:
     """The one answer a declared boundary gives: `NOT_IMPLEMENTED`, and nothing else.
 
@@ -602,7 +636,7 @@ async def request_merge(card_key: str) -> dict[str, object]:
     return _boundary("request_merge", "M2")
 
 
-#: docs/06's table, all 21 rows in the doc's order: 17 act, 4 declare a boundary.
+#: docs/06's table, all 22 rows in the doc's order: 18 act, 4 declare a boundary.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
@@ -625,4 +659,5 @@ TOOLS: list[Callable[..., object]] = [
     record_review,
     request_merge,
     report_branch_state,
+    get_branch,
 ]
