@@ -32,6 +32,7 @@ from ...core.errors import (
     ILLEGAL_MOVE,
     INCOMPLETE_VERIFICATION,
     LEVEL_REQUIRED,
+    MALFORMED_ARGUMENT,
     NO_TASK,
     NOT_LEASE_HOLDER,
     ROLE_REQUIRED,
@@ -345,6 +346,33 @@ async def heartbeat(
     return await find_attempt(conn, attempt.id)
 
 
+def _broken_field(item: Any) -> str | None:
+    """The part of a reported verification item that fails, or `None` when the item says
+    everything docs/03 types `attempts.verification_results` to hold.
+
+    Each of the three parts is asked for separately so the refusal can name one part and
+    show the item as sent: `cmd` and `output_ref` must be non-empty strings and `ok` a
+    real boolean. A string sitting in the `ok` slot fails, because the CLI turns its
+    verdict words into a boolean before it ever calls this service, so a `"true"` that
+    reaches here is a type no door of this board produces (docs/06-conventions). Nothing
+    is split, trimmed or coerced on the way: `cmd|ok|output_ref` is the terminal's
+    grammar, separators past the third field belong to the third field, and re-cutting
+    what a door already cut correctly would make the answer depend on the door. An entry
+    that is not an object at all fails on `cmd` — it cannot say which command it reports,
+    which is the first thing the `review_queue` entry gate asks an item for.
+    """
+
+    parts: Mapping[str, Any] = item if isinstance(item, Mapping) else {}
+    for field in ("cmd", "ok", "output_ref"):
+        value = parts.get(field)
+        if field == "ok":
+            if not isinstance(value, bool):
+                return "ok"
+        elif not isinstance(value, str) or not value:
+            return field
+    return None
+
+
 async def complete(
     conn,
     *,
@@ -403,6 +431,28 @@ async def complete(
                 f"{actor_id} does not hold it",
                 details={"owner": attempt.actor_id, "caller": actor_id},
             )
+    if verification_results is not None:
+        # docs/06-conventions, the service case named on 2026-11-01 (KBN-38): every item
+        # of the report is read before anything is stored, so both doors refuse alike —
+        # this body is the same text at either end of the wire. Placed after the
+        # idempotent early return, so an already-closed attempt is never refused
+        # retroactively, and before the coverage block below, so that block only ever
+        # walks items that can say what they report. Asked for *every* outcome, because
+        # docs/03 types the column whatever the verdict is: an item with no `ok` is not
+        # evidence that a command failed either. Shape stops here; whether the report
+        # covers the card's declared commands is the question below, and a command nobody
+        # declared is a stored fact rather than a refusal. No `legal`: the closed set of
+        # verdict words belongs to the terminal's grammar, and at this layer the caller's
+        # fix is a boolean, not a word.
+        for index, item in enumerate(verification_results):
+            field = _broken_field(item)
+            if field is not None:
+                raise reject(
+                    MALFORMED_ARGUMENT,
+                    "a reported verification result is an item with a non-empty cmd, "
+                    f"a boolean ok and a non-empty output_ref; item {index} fails on {field}",
+                    details={"index": index, "item": item, "field": field},
+                )
     if outcome == "success":
         # docs/06 `INCOMPLETE_VERIFICATION`: a success report must name every
         # verification command this card declares. Placed after the idempotent

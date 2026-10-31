@@ -46,7 +46,21 @@ class RejectionCode(StrEnum):
     `field`, `expected` and `received` with no `legal` — the field is named
     right, only its value is wrong. No silent
     success either way — the empty edit would otherwise write a `card.updated`
-    row listing no fields and bump `cards.updated_at` beside it.
+    row listing no fields and bump `cards.updated_at` beside it. A fourth case,
+    named by that Conventions paragraph on 2026-11-01 (KBN-38), is an *item* of a
+    `complete_attempt` `verification_results` report that cannot say how a command
+    went — no `ok` at all, an empty `cmd` or `output_ref`, or a string in the `ok`
+    slot, which no door of this board produces because the transport case above
+    turns the verdict words into a boolean before it calls the service. That
+    refusal is read by `attempts.service.complete` for every outcome, before the
+    attempt row closes and before any part of the report is stored, so the lease
+    stays live and the same `attempt_id` can be completed with a well-formed item;
+    its `details` carry `index`, `item` and `field`, with no `legal` — at this
+    layer the caller's fix is a boolean rather than a verdict word, and the closed
+    word set belongs to the terminal's `cmd|ok|output_ref` grammar the transport
+    case owns. Shape is all this case asks: whether the report *covers* the card's
+    declared commands is `INCOMPLETE_VERIFICATION`, and a command nobody declared
+    is stored rather than refused.
     `MALFORMED_COLUMN` joined the
     same list on 2026-10-31 (KBN-46), named by a docs/06 Conventions paragraph
     of its own before any service answered with it: it is the read side of that
