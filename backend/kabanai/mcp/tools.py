@@ -198,8 +198,13 @@ async def heartbeat(
 async def get_card(card_key: str, include_debriefs: int | None = None) -> dict[str, object]:
     """docs/06 `get_card`: the agent-facing text payload, or `BUDGET`.
 
-    Rendered and capped by `cards.service.payload` — the same text `kabanai card show`
-    and REST hand back, so the two doors read one card the same way.
+    Rendered and capped by `cards.service.payload` — and answered body for
+    body at the other door that carries this text: `kabanai card show <key>
+    --payload` (docs/06) goes through the same service call and answers the
+    same `{key, payload}`, so the two doors read one card the same way and
+    their bodies can be compared byte for byte. REST's `GET /cards/{key}`
+    answers the card row's own fields, not this rendered text: it is a field
+    view, like `get_card_raw`, not a payload view.
     """
 
     try:

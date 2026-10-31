@@ -174,7 +174,14 @@ async def test_list_cards_over_the_wire_is_the_service_queue(played) -> None:
 
 
 async def test_get_card_over_the_wire_is_the_payload_the_service_renders(played) -> None:
-    """The agent-facing text is the same text `card show` and REST hand back."""
+    """The door restates the service rendering, and this test asks only that.
+
+    Parity with the terminal's `kabanai card show --payload` is walked in
+    tests/test_card_payload_read.py (KBN-42), where the two doors' bodies are
+    compared to each other. This one never asked the other door, so it no
+    longer claims to have: a docstring asserting more than its own assertion
+    measures is how a false parity sentence survives review.
+    """
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
     over_wire = await _wire(tokens["kaban"], "get_card", {"card_key": "KBN-1"})

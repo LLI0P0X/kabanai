@@ -43,6 +43,7 @@ from .modules.cards.service import (
     comment,
     find_card,
     list_rows,
+    payload,
 )
 from .modules.cards.service import (
     create as create_card,
@@ -225,6 +226,11 @@ class _Parser:
         add.add_argument("--domain")
         show = self.group("card").add_parser("show")
         show.add_argument("key")
+        show.add_argument(
+            "--payload",
+            action="store_true",
+            help="answer the agent-facing payload (docs/06 `get_card`) instead of the compact row",
+        )
         mv = self.group("card").add_parser("move")
         mv.add_argument("key")
         mv.add_argument("--to", required=True)
@@ -370,7 +376,23 @@ async def _card_add(conn, args: argparse.Namespace) -> object:
 
 
 async def _card_show(conn, args: argparse.Namespace) -> object:
+    """One card at the terminal, at one of two widths (docs/06 `get_card`).
+
+    The default is the compact nine-field projection: `card list` and the
+    queue depend on cheap rows, and many call sites read `stage` out of this
+    answer to see what a refused move left on the row. `--payload` is the
+    explicit ask (docs/06, KBN-42), and its answer is exactly the body MCP
+    `get_card` answers — `{"key": ..., "payload": <text>}` — rendered by
+    `cards.service.payload`, the one renderer, under the one cap
+    (`limits.card_payload_tokens`) and its whole-payload refusal: the
+    `BUDGET` that call raises reaches this transport with its measured count
+    and its cap, and nothing truncated is ever printed (docs/04 rule 4). The
+    transport shapes nothing here; it asks the service and forwards.
+    """
+
     row = await find_card(conn, args.key)
+    if args.payload:
+        return {"key": row.key, "payload": await payload(conn, card_ref=row.id)}
     return {
         "key": row.key,
         "stage": row.stage,
