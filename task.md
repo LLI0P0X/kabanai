@@ -221,10 +221,11 @@ M0 is merged, and so is the walk it was meant to prove:
 board and the git history disagree. The live queue is a query, never a paragraph
 written into a file: `uv run kabanai card list --project kabanai --stage ready`
 answers who is waiting, and `git log --oneline` answers what has landed in
-`main` since this file was last written. Read the milestone state off
-`docs/10-roadmap.md` and off those commits: a card row carries no milestone
-column, and `card list` filters by project, stage, domain and limit alone, so a
-milestone total is not a question this board answers.
+`main` since this file was last written. `docs/10-roadmap.md` states what each
+milestone owes and is not a record of which have landed, and a card row carries
+no milestone column (`card list` filters by project, stage, domain and limit
+alone). Landing is a commit and stage is a row, so treat any milestone total
+written into a file as a claim to re-check before you believe it.
 
 The door is served, and you can read that off the tree rather than trust the
 sentence: `backend/kabanai/main.py` imports `Door` from `.mcp`, and
