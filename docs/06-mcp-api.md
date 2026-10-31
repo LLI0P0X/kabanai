@@ -42,7 +42,7 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `get_card_raw` | 1 | `{card_key}` → full JSON card incl. links, flags |
 | `list_cards` | 1 | `{project, limit, stage?, domain?, label?, flag?}` → compact rows (key, title, priority, stage, min_level). Never returns descriptions. `limit` is required so a scan has an end the caller chose; `unblocked_only` is fixed true (02: blocked cards never appear in a live stage) — there is no flag that asks for them, and `limit` cuts the queue's own order, so what a cut keeps is the queue deciding. **Filters narrow the queue, they never replace it:** `stage`, `domain`, `label` and `flag` all apply to what the queue decides, the `blocked_by` exclusion stays unconditional, and `limit` cuts what survives all of them. `flag` resolves against the closed flag set of the `flag_card` row (`needs_human`, `risk`, `suggest_split`) — `blocked_by` is not filterable because it is a link, not a flag (*`blocked_by` is a link, not a flag* below), and the exclusion this row already fixed is what that fact decides here. A `flag` outside the set is refused `UNKNOWN_FLAG`; a defined flag no card of the project carries answers the empty list, which is a true fact about the board. `label` resolves against the labels the project's cards actually carry — M1 keeps no label registry, so "known to this build" can only mean "some card here carries it" — and it resolves **before** the other filters apply: a `label` no card in the project carries is refused `UNKNOWN_LABEL`, while a label some card carries but this stage or domain none of answers the empty list. Both refusals name the rejected value in `details` and carry the list the caller can choose from (06-conventions), and never answer an empty list: an empty list is a claim about the board, and a typo'd filter would make that claim false. `kabanai card list` carries the same two filters as `--label` and `--flag`, one value each, not repeatable; both doors answer from the same service call — neither transport builds its own rows |
 | `get_attempts` | 1 | `{card_key, limit?}` → debrief history (for archaeology) |
-| `update_card` | refiner fields: 2 | `{card_key, fields}` — L1 may update only `context_pointers`, `labels`. L2 may update spec fields (`title_en`, `description_en`, `acceptance`, `verification`, `docs_notes`, `priority`, `min_level` (up only — lowering requires human), `branch`) |
+| `update_card` | refiner fields: 2 | `{card_key, fields}` — L1 may update only `context_pointers`, `labels`. L2 may update spec fields (`title_en`, `description_en`, `acceptance`, `verification`, `docs_notes`, `priority`, `min_level` (up only — lowering requires human), `branch`). An update that names **no field** is refused `MALFORMED_ARGUMENT` with the editable set in `legal` (06-conventions): an edit that named nothing changed nothing, and the only alternative answer is a `card.updated` row listing no fields plus an `updated_at` bump — an audit row claiming a change that did not happen. The same edit answers at the human-side door: `kabanai card update <key> --actor <name>`, whose flags map onto the fields this row names one for one (`09-server-internals` states that mapping, because the CLI grammar has no table anywhere in these docs), each repeatable flag keeping the shape the same flag has on `kabanai card add`. The verb builds that field dict and calls `cards.service.update` — the one function every edit in this row goes through, and the same call this door makes — so it carries no level check of its own: one guard below both doors is the whole point of the sibling. Both answer `{key, stage, fields}`, so the two answers can be compared verbatim for one edit, and a refusal reaches either door with the same code and the same `details`. A terminal list flag **replaces** the column it names, exactly as this row's field does: naming two `--label` flags sets the card's labels to exactly those two. The terminal cannot type a list that is given but empty, so clearing `labels`, `context_pointers`, `acceptance` or `verification` to `[]` stays this door's alone — an asymmetry the board records rather than invents a `--clear` to close |
 | `move_stage` | stage-dependent (02 table) | `{card_key, to, reason}` — validated against the state machine; illegal move → error with the legal set. Entering `in_progress` belongs to the mover's own live lease (02-rules), and a card an open `blocked_by` link holds back is refused there with exactly the refusal `claim_task` types above: `ILLEGAL_MOVE`, every blocker named **by card key** in the message and in `details.blocked_by` — the ids the link rows hold stay internal, because a caller of this door has no use for them. `reason` is prose the caller states, so it is capped by `limits.reason_chars` (`BUDGET` with the measured length and the cap, never a shortened reason kept on the row) |
 | `complete_attempt` | 1 | `{attempt_id, outcome, verification_results?: [{cmd, ok, output_ref}], pointers?}` → closes attempt with `status=completed`; `outcome=success` + verification commands present requires all-ok results to enter `review_queue` |
 | `post_debrief` | 1 | `{attempt_id, failure_class, summary (within `limits.debrief_summary_tokens`), pointers, suggestion?}` → closes attempt as failure, applies routing (02 table) |
@@ -86,18 +86,30 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   different driver. `MALFORMED_ARGUMENT` refuses neither the board nor the
   store but the *argument*: the value does not fit the grammar that argument is
   declared with, and no reading of it may be stored as if it did. It answers
-  where a transport parses a delimited argument — the CLI's
+  wherever an argument cannot be carried by the grammar it is declared with, and
+  which layer reads that grammar is a fact about the argument, not about the
+  code: today one case is parsed by a transport and one is read by a service.
+  The transport case is a delimited argument — the CLI's
   `cmd|ok|output_ref` of a reported verification result, the shape docs/03
-  `attempts.verification_results` keeps — and it stores nothing: the argument is
-  refused where it is parsed, and the transaction that verb opened commits no
-  row, so no attempt, no event and no `updated_at` bump carries it. A report with
-  fewer fields than that order has no verdict slot at
+  `attempts.verification_results` keeps. A report with fewer fields than that order has no verdict slot at
   all, and a verdict slot holding a word that is neither an accepted verdict nor
   its negative reports nothing, so guessing `ok: false` there would record a
   failed verdict nobody reported, and the `review_queue` gate reads exactly that
-  field. The answer read no board state, so it names nothing about the card;
+  field. That answer read no board state, so it names nothing about the card;
   what the caller can act on is in `details`, which carry the rejected entry and
   the expected order, while `legal` carries the verdict words the slot accepts.
+  The service case is an `update_card`, or its terminal sibling `card update`,
+  whose `fields` names no field at all (06-tools): the call asked for an edit
+  and named nothing to edit, so the service refuses it instead of answering
+  success. Unlike the transport case, this one holds the card, so the refusal
+  *can* carry something the caller acts on: `legal` is the editable set that
+  row allows. Answering the empty edit with success would write a `card.updated`
+  event listing no fields and bump `cards.updated_at` beside it, and the feed is
+  the record of what changed — a row for a change that did not happen makes it
+  say something false. In neither case does the refusal store anything: the
+  argument is refused where it is read, and the transaction that verb opened
+  commits no row, so no card column, no attempt, no event and no `updated_at`
+  bump carries it.
   `NO_JOB` is reserved
   for the job services at the end of this doc: it joins the list when those
   routes exist, and nothing answers it today. `STALE_LEASE` and `NOT_LEASE_HOLDER` are one situation cut in

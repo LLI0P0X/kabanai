@@ -329,6 +329,30 @@ it, the project read cuts it, and both closed models still refuse an unknown key
   the close gate believes about a branch without a database door of its own. The
   read answers `card_branches` as it stands (one entry per linked branch, empty
   list for a card that linked none), and nothing in it reaches for a repository.
+- **One card-edit path, ten named fields.** `cards.service.update` is the only
+  function that writes a card's refiner fields, and both doors call it: the MCP
+  `update_card` tool (06-tools) and `kabanai card update <key> --actor <name>`
+  at the terminal, the sibling of `kabanai card add`. The CLI grammar has no
+  table of its own anywhere in these docs, so the flag→field map is named here,
+  once: `--title`→`title_en`, `--description`→`description_en`,
+  `--acceptance`→`acceptance`, `--verification`→`verification`,
+  `--pointer`→`context_pointers`, `--label`→`labels`, `--docs-notes`→`docs_notes`,
+  `--priority`→`priority`, `--min-level`→`min_level`, `--branch`→`branch`. The
+  repeatable flags keep the `card add` shapes (`id|text|verify`, `cmd|note`,
+  `path|note`), and a list flag **replaces** the column it names exactly as the
+  door's field does — naming two `--label` flags sets the card's labels to
+  exactly those two. A terminal flag cannot name a list that is given but empty,
+  so clearing `labels`, `context_pointers`, `acceptance` or `verification` to
+  `[]` stays the MCP door's: an asymmetry the board records rather than closes
+  by inventing a `--clear`. There is no CLI-side level check, and that is the
+  point of the verb: the transport builds the field dict and calls the service,
+  so the 06-tools level rules are one guard for both doors and the two answers —
+  the success body and the refusal — are comparable verbatim. `--domain` does not
+  exist and `update` refuses `domain`: `domain` is the routing column 04-card-spec
+  names, fixed when the card is created (`domain.default` unless the caller typed
+  one), and `i18n` is the job queue's output. An edit that names no field
+  is refused by the service with `MALFORMED_ARGUMENT` and the editable set in
+  `legal`, at either door (06-conventions).
 
 ## Worker runner — lives where the agent lives
 
