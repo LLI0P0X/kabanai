@@ -139,7 +139,10 @@ CREATE TABLE attempts (
   summary    TEXT,                           -- debrief, cap via limits.* (04, 09-config)
   suggestion TEXT,                           -- debrief "what should have been done" (04)
   verification_results TEXT NOT NULL DEFAULT '[]',
-                                             -- [{cmd,ok,output_ref}] as REPORTED (06, 07-gate)
+                                             -- [{cmd,ok,output_ref}] as REPORTED (06, 07-gate):
+                                             --  the shape of each item is read by the attempts
+                                             --  service before the row closes (06-conventions),
+                                             --  cmd and output_ref non-empty strings, ok boolean
   pointers   TEXT NOT NULL DEFAULT '{}',     -- {branch,commits:[],transcript,files:[],stash:[]}
   usage      TEXT NOT NULL DEFAULT '{}',     -- {input_tokens,output_tokens,cost_usd,seconds}
   lease_expires_at TEXT NOT NULL,
