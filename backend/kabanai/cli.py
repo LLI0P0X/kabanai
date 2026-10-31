@@ -30,6 +30,7 @@ from .modules.actors.service import (
     add_agent,
     add_human,
     issue_token,
+    present,
 )
 from .modules.attempts.service import (
     claim as claim_attempt,
@@ -63,6 +64,7 @@ GROUPS = ("project", "human", "agent", "token", "card", "attempt", "branch", "ev
 #: verbs that change nothing: served from a read-only connection.
 READ_ONLY = frozenset(
     {
+        ("token", "whoami"),
         ("card", "show"),
         ("card", "list"),
         ("attempt", "current"),
@@ -211,6 +213,13 @@ class _Parser:
         add.add_argument("--scope", action="append", help="extra scope, e.g. jobs:translate")
         add.add_argument("--expires-min", type=int)
 
+        who = self.group("token").add_parser("whoami")
+        who.add_argument(
+            "--token",
+            required=True,
+            help="the bearer to present (docs/06 `whoami`; no header carries it, so type it)",
+        )
+
         add = self.group("card").add_parser("add")
         add.add_argument("--project", required=True)
         add.add_argument("--actor", required=True)
@@ -356,6 +365,25 @@ async def _token_issue(conn, args: argparse.Namespace) -> object:
         expires_minutes=args.expires_min,
     )
     return {"token": raw, "id": row.id, "scopes": json.loads(row.project_scopes)}
+
+
+async def _token_whoami(conn, args: argparse.Namespace) -> object:
+    """The presentation of a typed bearer, forwarded untouched (docs/06 `whoami`).
+
+    Same service call as the MCP `whoami` tool and REST's `GET /whoami`
+    (`actors.service.present`) — the transport assembles no view of the actor of
+    its own, so the terminal answer and the door answer are the same body for one
+    bearer and can be compared verbatim. The call is **bearer-keyed**, not
+    name-keyed: `authenticate` runs first, so an unknown, revoked or expired
+    bearer answers `UNKNOWN_TOKEN` with its `details` and exit 1, and no partial
+    identity is printed; and because an actor can hold several tokens with
+    different scopes, the verb presents the bearer it was given rather than
+    picking one. There is no header to carry the bearer here, so the caller types
+    it and the same absence is why the verb takes no project: the door calls
+    `present` with none, so the terminal does not either.
+    """
+
+    return await present(conn, presentation=args.token)
 
 
 async def _card_add(conn, args: argparse.Namespace) -> object:
@@ -610,6 +638,7 @@ VERBS: dict[tuple[str, str], Callable] = {
     ("human", "add"): _human_add,
     ("agent", "add"): _agent_add,
     ("token", "issue"): _token_issue,
+    ("token", "whoami"): _token_whoami,
     ("card", "add"): _card_add,
     ("card", "show"): _card_show,
     ("card", "move"): _card_move,
