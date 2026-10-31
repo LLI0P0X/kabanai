@@ -43,12 +43,18 @@ is exactly the failure mode this card removes. A name
 that merely *spells* a forbidden word (`subprocess_policy = False`) is a name, not a
 reach; a name that *is* one, evaluated in Load position, is.
 
-What the guard cannot see, and does not pretend to: a module name *computed* at
-runtime (`importlib.import_module(name)`, which `core/limits.py` legitimately does for
-the tokenizer named by `KABANAI_TOKENIZER`), code assembled from string fragments, and
-an attribute reached through an object it cannot name. Those are a dependency-allowlist
-problem, not a text problem; naming them here is the honest version of the old scan's
-pretence that every occurrence was a use.
+What the guard cannot see, and does not pretend to (KBN-28 measured the last two
+spellings rather than inferring them): a module name *computed* at runtime
+(`importlib.import_module(name)`, which `core/limits.py` legitimately does for the
+tokenizer named by `KABANAI_TOKENIZER`); code assembled from string fragments; an
+attribute reached through an object it cannot name; a string literal *stored under
+a name* and handed to `exec` later (`SRC = "import subprocess"` then `exec(SRC)` —
+the call's argument is a `Name`, and resolving what it holds would mean running
+the module); and a loader reached through a binding (`LOADER = __import__` then
+`LOADER("subprocess")` — the call site names a local, not the loader, and no set
+of loader spellings can name every local a module may write). Those are a
+dependency-allowlist problem, not a text problem; naming them here is the honest
+version of the old scan's pretence that every occurrence was a use.
 
 These lists are named constants, not settings: no operator tunes which libraries the
 server may reach, so there is nothing for `projects.settings` to override (CLAUDE.md
@@ -71,11 +77,38 @@ FORBIDDEN_MODULES: frozenset[str] = frozenset(
 )
 
 #: A capability reached through a module the server does use. `os`, `shutil` and
-#: `asyncio` are legitimate imports; these spellings of theirs are not.
+#: `asyncio` are legitimate imports; these spellings of theirs are not. The `os`
+#: half names that module's whole process-starting surface — `system`, `fork`,
+#: `forkpty`, `popen`, `startfile`, the `exec` family, the `spawn` family and
+#: `posix_spawn` — because the rule (task.md §1, docs/09) is that the server
+#: process starts none (KBN-28 completed the set). `os.spawn*` is spelled out
+#: rather than wildcased: this set matches dotted names exactly, so the family
+#: is its eight real spellings.
 FORBIDDEN_ATTRS: frozenset[str] = frozenset(
     {
         "os.system",
         "os.fork",
+        "os.forkpty",
+        "os.popen",
+        "os.startfile",
+        "os.execl",
+        "os.execle",
+        "os.execlp",
+        "os.execlpe",
+        "os.execv",
+        "os.execve",
+        "os.execvp",
+        "os.execvpe",
+        "os.posix_spawn",
+        "os.posix_spawnp",
+        "os.spawnl",
+        "os.spawnle",
+        "os.spawnlp",
+        "os.spawnlpe",
+        "os.spawnv",
+        "os.spawnve",
+        "os.spawnvp",
+        "os.spawnvpe",
         "shutil.which",
         "asyncio.create_subprocess_exec",
         "asyncio.create_subprocess_shell",
@@ -88,8 +121,19 @@ FORBIDDEN_NAMES: frozenset[str] = frozenset({"Popen"})
 #: Calls that load a module by name, given as a string. The bare `import_module`
 #: spelling is included: `from importlib import import_module` is a legitimate import,
 #: so the call is where the capability appears, and a name in this package is not
-#: allowed to be the one that hides it.
-_LOADERS: frozenset[str] = frozenset({"__import__", "importlib.import_module", "import_module"})
+#: allowed to be the one that hides it. The qualified spellings are in the set as
+#: well (KBN-28): `builtins.__import__("subprocess")` and
+#: `__builtins__.__import__("pygit2")` are the same call reached through the module
+#: object, and only the dot kept a loader reached that way from reading as a name.
+_LOADERS: frozenset[str] = frozenset(
+    {
+        "__import__",
+        "builtins.__import__",
+        "__builtins__.__import__",
+        "importlib.import_module",
+        "import_module",
+    }
+)
 
 #: Calls that reach an attribute by name, given as a string.
 _ATTR_REACH: frozenset[str] = frozenset({"getattr", "builtins.getattr", "operator.attrgetter"})
@@ -415,9 +459,69 @@ CAPABILITIES: tuple[tuple[str, str, str], ...] = (
         "import subprocess\n\nsubprocess.run(['ls'])\n",
         "subprocess.run",
     ),
+    # --- the rest of the os process-starting surface (KBN-28) -----------------------
+    ("os.popen", "import os\n\nos.popen('ls')\n", "os.popen"),
+    ("os.forkpty", "import os\n\nos.forkpty()\n", "os.forkpty"),
+    ("os.startfile", "import os\n\nos.startfile('report.pdf')\n", "os.startfile"),
+    ("os.execl", "import os\n\nos.execl('/bin/ls', 'ls')\n", "os.execl"),
+    ("os.execle", "import os\n\nos.execle('/bin/ls', 'ls', {})\n", "os.execle"),
+    ("os.execlp", "import os\n\nos.execlp('ls', 'ls')\n", "os.execlp"),
+    ("os.execlpe", "import os\n\nos.execlpe('ls', 'ls', {})\n", "os.execlpe"),
+    ("os.execv", "import os\n\nos.execv('/bin/ls', ['ls'])\n", "os.execv"),
+    ("os.execve", "import os\n\nos.execve('/bin/ls', ['ls'], {})\n", "os.execve"),
+    ("os.execvp", "import os\n\nos.execvp('ls', ['ls'])\n", "os.execvp"),
+    ("os.execvpe", "import os\n\nos.execvpe('ls', ['ls'], {})\n", "os.execvpe"),
+    (
+        "os.posix_spawn",
+        "import os\n\nos.posix_spawn('/bin/ls', ['ls'], {})\n",
+        "os.posix_spawn",
+    ),
+    (
+        "os.posix_spawnp",
+        "import os\n\nos.posix_spawnp('ls', ['ls'], {})\n",
+        "os.posix_spawnp",
+    ),
+    ("os.spawnl", "import os\n\nos.spawnl(os.P_NOWAIT, '/bin/ls', 'ls')\n", "os.spawnl"),
+    (
+        "os.spawnle",
+        "import os\n\nos.spawnle(os.P_NOWAIT, '/bin/ls', 'ls', {})\n",
+        "os.spawnle",
+    ),
+    ("os.spawnlp", "import os\n\nos.spawnlp(os.P_NOWAIT, 'ls', 'ls')\n", "os.spawnlp"),
+    (
+        "os.spawnlpe",
+        "import os\n\nos.spawnlpe(os.P_NOWAIT, 'ls', 'ls', {})\n",
+        "os.spawnlpe",
+    ),
+    (
+        "os.spawnv",
+        "import os\n\nos.spawnv(os.P_NOWAIT, '/bin/ls', ['ls'])\n",
+        "os.spawnv",
+    ),
+    (
+        "os.spawnve",
+        "import os\n\nos.spawnve(os.P_NOWAIT, '/bin/ls', ['ls'], {})\n",
+        "os.spawnve",
+    ),
+    ("os.spawnvp", "import os\n\nos.spawnvp(os.P_NOWAIT, 'ls', ['ls'])\n", "os.spawnvp"),
+    (
+        "os.spawnvpe",
+        "import os\n\nos.spawnvpe(os.P_NOWAIT, 'ls', ['ls'], {})\n",
+        "os.spawnvpe",
+    ),
     # --- dynamic loading: an import-only AST walk would miss these ------------------
     ('__import__("subprocess")', '__import__("subprocess").run(["ls"])\n', "subprocess"),
     ('__import__("pygit2")', '__import__("pygit2")\n', "pygit2"),
+    (
+        'builtins.__import__("subprocess")',
+        'import builtins\n\nbuiltins.__import__("subprocess").run(["ls"])\n',
+        "subprocess",
+    ),
+    (
+        '__builtins__.__import__("pygit2")',
+        '__builtins__.__import__("pygit2")\n',
+        "pygit2",
+    ),
     (
         "importlib.import_module",
         'import importlib\n\nimportlib.import_module("subprocess")\n',

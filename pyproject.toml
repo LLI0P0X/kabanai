@@ -45,7 +45,12 @@ target-version = "py313"
 line-length = 100
 
 [tool.ruff.lint]
-# `B011`/`B024` (subprocess rules) stay selected: the server must not run git.
+# The no-git/no-process rule is not enforced from here: nothing in these selected
+# families flags a subprocess import (that would be bandit's `S` family, left
+# unselected on purpose — whether bandit runs here is the owner's call), and `B`
+# is bugbear, whose B011 is `assert False` and B024 the abstract-class rule. The
+# rule is enforced by the structural guard in tests/test_no_git.py, read on every
+# shipped module by the pytest gate. `B` stays selected for its own reasons.
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PIE"]
 
 [tool.pyright]
