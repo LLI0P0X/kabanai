@@ -84,9 +84,12 @@ where the source had an ordinary noun has not said what the source says. Both
 halves were settled by the board owner on 2026-10-29 and are written here so
 the next translator does not re-litigate them — and neither fix is ever an
 opinion of whoever last moved the English: it is a `docs-ru-sync` card's work,
-or the drift machinery's. That same owner decision is why this paragraph stops
-at the test: it says nothing about the register of the mirrors already written,
-and reopening that is the owner's call.
+and the drift machinery never opens one — it answers `synced`, `drift` or
+`unrowed` for every mirrored original, exits 0 on drift, and prints the one
+`card add` line that would open it, which a commit hook, a CI job or a
+human runs. That same owner decision is why this paragraph stops at the
+test: it says nothing about the register of the mirrors already written, and
+reopening that is the owner's call.
 
 The signal lives in the repository, because the board cannot see the repository
 (it holds no repos and runs no git, 07-git-integration). `docs/ru/TRANSLATION.md`
