@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from .core.db import DB_PATH_ENV, DEFAULT_DB_PATH, readonly, snapshot_board, transaction
-from .core.errors import Rejected
+from .core.errors import MALFORMED_ARGUMENT, Rejected, reject
 from .events.bus import feed
 from .modules.actors.service import (
     actor as actor_of,
@@ -69,8 +69,17 @@ READ_ONLY = frozenset(
     }
 )
 #: what a human types for the reported `ok` of a verification result (docs/03
-#: `[{cmd,ok,output_ref}]`): anything else reads as a failed report, never blank.
+#: `[{cmd,ok,output_ref}]`): a slot holding neither these nor `FALSE_WORDS` is
+#: not a report of anything, so it refuses (docs/06 `MALFORMED_ARGUMENT`) rather
+#: than reading as a failed report. Spelled exactly: the refusal names this set,
+#: which is a better answer than guessing what `OK` meant.
 TRUE_WORDS = frozenset({"ok", "true", "yes", "pass", "passed", "1"})
+#: the negative half of the same verdict slot.
+FALSE_WORDS = frozenset({"false", "no", "fail", "failed", "0"})
+#: the fields docs/03 `attempts.verification_results` keeps, in the order a
+#: reported result must be typed in: a short entry has no verdict slot at all.
+VERDICT_FIELDS = ("cmd", "ok", "output_ref")
+VERDICT_ORDER = ITEM_SEP.join(VERDICT_FIELDS)
 
 
 def _item(option: str, names: Sequence[str]) -> Mapping:
@@ -98,14 +107,41 @@ def _pointers(items: Sequence[str] | None) -> list[dict] | None:
 
 
 def _results(items: Sequence[str] | None) -> list[dict] | None:
-    """`cmd|ok|output_ref` -> {cmd, ok, output_ref}: `ok` is a reported verdict."""
+    """`cmd|ok|output_ref` -> {cmd, ok, output_ref}: `ok` is a reported verdict.
+
+    A report that cannot say which way it went is refused, never stored: a short
+    entry (`cmd|note`, the *declaration* shape typed into the verdict slot) has
+    no verdict field at all, and a verdict slot holding a word from neither list
+    reports nothing. Guessing `ok: false` there would invent a failed verdict no
+    caller reported, and the `review_queue` gate reads exactly that field, so the
+    card would strand on a report its producer believed was green (docs/06
+    `MALFORMED_ARGUMENT`). The declaration parsers above keep allowing a missing
+    tail — this grammar is the one that carries a verdict.
+    """
 
     if items is None:
         return None
     reported = []
     for one in items:
-        fields = dict(_item(one, ("cmd", "ok", "output_ref")))
-        fields["ok"] = fields.get("ok", "") in TRUE_WORDS
+        fields = dict(_item(one, VERDICT_FIELDS))
+        if len(fields) != len(VERDICT_FIELDS):
+            raise reject(
+                MALFORMED_ARGUMENT,
+                f"a reported verification result is {VERDICT_ORDER}; {one!r} fills "
+                f"{len(fields)} of its {len(VERDICT_FIELDS)} fields",
+                legal=sorted(TRUE_WORDS | FALSE_WORDS),
+                details={"entry": one, "expected": VERDICT_ORDER},
+            )
+        verdict = str(fields["ok"])
+        if verdict not in TRUE_WORDS and verdict not in FALSE_WORDS:
+            raise reject(
+                MALFORMED_ARGUMENT,
+                f"the ok slot of {one!r} is {verdict!r}, neither a verdict nor its "
+                f"negative; expected {VERDICT_ORDER}",
+                legal=sorted(TRUE_WORDS | FALSE_WORDS),
+                details={"entry": one, "expected": VERDICT_ORDER, "slot": "ok"},
+            )
+        fields["ok"] = verdict in TRUE_WORDS
         reported.append(fields)
     return reported
 

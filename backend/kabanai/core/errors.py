@@ -26,8 +26,16 @@ class RejectionCode(StrEnum):
     refusal of the *store* gets a named code too — `core.db` raises it when the
     driver will not hand over its write lock in `database.busy_timeout_ms`, and
     it is the one code no service raises itself. `NOT_IMPLEMENTED` comes from the
-    tool table's declared-boundary rows, which name it as their answer. Nothing
-    here was invented on this side of the wire: docs/06 reserves `NO_JOB` for the
+    tool table's declared-boundary rows, which name it as their answer.
+    `MALFORMED_ARGUMENT` is the code the Conventions list gained on 2026-10-31
+    (KBN-29): that list named nothing for an argument that does not fit the
+    grammar the argument itself is declared with, so the hole was filled in
+    docs/06 first and this entry cites that row rather than coining a name here.
+    It refuses the caller's own value — a reported verification result with no
+    verdict slot, or a verdict slot that is not a verdict — and its `details`
+    carry the rejected entry and the expected order, with `legal` carrying the
+    verdict words the slot accepts. Nothing here was invented on this side of
+    the wire: docs/06 reserves `NO_JOB` for the
     job services and says nothing answers it yet, so it stays out of this enum
     until those routes exist — an answer that fits nothing in this list is a
     refusal without a code, and that is a bug worth naming, not a code to coin
@@ -51,6 +59,7 @@ class RejectionCode(StrEnum):
     SCOPE_DENIED = "SCOPE_DENIED"
     CONFLICT = "CONFLICT"
     BUSY = "BUSY"
+    MALFORMED_ARGUMENT = "MALFORMED_ARGUMENT"
 
 
 # One name per code: services pass these to `reject`, never a string literal.
@@ -71,6 +80,7 @@ ROLE_REQUIRED = RejectionCode.ROLE_REQUIRED
 SCOPE_DENIED = RejectionCode.SCOPE_DENIED
 CONFLICT = RejectionCode.CONFLICT
 BUSY = RejectionCode.BUSY
+MALFORMED_ARGUMENT = RejectionCode.MALFORMED_ARGUMENT
 
 
 class RejectionData(BaseModel):

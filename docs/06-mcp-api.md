@@ -72,7 +72,9 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   actor), `SCOPE_DENIED` (valid token, does not reach that project),
   `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
   collides with state already recorded — duplicate name, self-referencing
-  branch base, a link that would duplicate or strand), and `BUSY` (the store
+  branch base, a link that would duplicate or strand), `MALFORMED_ARGUMENT` (a
+  value the caller typed does not fit the grammar that argument is declared
+  with), and `BUSY` (the store
   would not hand over its write lock within `database.busy_timeout_ms`, so the
   service read no board state at all and can name nothing about the card: the
   caller's move is to run the same call again, not to edit anything — the
@@ -80,7 +82,22 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   A refusal of the *store*, not of the board, and it still gets a named code
   rather than a driver traceback, because the deployment store is PostgreSQL
   (09-server-internals) and a lock failure there is the same contract behind a
-  different driver. `NO_JOB` is reserved
+  different driver. `MALFORMED_ARGUMENT` refuses neither the board nor the
+  store but the *argument*: the value does not fit the grammar that argument is
+  declared with, and no reading of it may be stored as if it did. It answers
+  where a transport parses a delimited argument — the CLI's
+  `cmd|ok|output_ref` of a reported verification result, the shape docs/03
+  `attempts.verification_results` keeps — and it stores nothing: the argument is
+  refused where it is parsed, and the transaction that verb opened commits no
+  row, so no attempt, no event and no `updated_at` bump carries it. A report with
+  fewer fields than that order has no verdict slot at
+  all, and a verdict slot holding a word that is neither an accepted verdict nor
+  its negative reports nothing, so guessing `ok: false` there would record a
+  failed verdict nobody reported, and the `review_queue` gate reads exactly that
+  field. The answer read no board state, so it names nothing about the card;
+  what the caller can act on is in `details`, which carry the rejected entry and
+  the expected order, while `legal` carries the verdict words the slot accepts.
+  `NO_JOB` is reserved
   for the job services at the end of this doc: it joins the list when those
   routes exist, and nothing answers it today. `STALE_LEASE` and `NOT_LEASE_HOLDER` are one situation cut in
   two, and the cut is *whose lease was it*: `STALE_LEASE` — the lease the call
