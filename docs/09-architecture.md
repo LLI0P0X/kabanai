@@ -310,7 +310,13 @@ it, the project read cuts it, and both closed models still refuse an unknown key
 - **No clones, no git subprocesses, no git-host credentials on the
   server.** The `gitops` module is a ledger: `card_branches` state ingested
   from reports — the agent's own in the MVP, the wrapper's later
-  (07-layout) — plus merge-order validation.
+  (07-layout) — plus merge-order validation. Both doors read that ledger back
+  through the same service call the `done` gate sits on — `get_branch` at the
+  MCP door (06-tools) and `kabanai branch show` at the terminal, the sibling of
+  `kabanai branch link` and `kabanai branch report` — so an actor can check what
+  the close gate believes about a branch without a database door of its own. The
+  read answers `card_branches` as it stands (one entry per linked branch, empty
+  list for a card that linked none), and nothing in it reaches for a repository.
 
 ## Worker runner — lives where the agent lives
 
