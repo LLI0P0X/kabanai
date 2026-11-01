@@ -190,12 +190,19 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   column before deciding: `flag_card`, which must read the `flags` column it is
   about to rewrite, and the `done` gate inside `move_stage`, whose `spike`
   exemption consults `labels`. Reach stays a set this doc states, never a rule
-  an ask infers for itself: those five asks answer the code today; an ask that
-  consults one column **per row** over a set of rows (`pickable`, `list_cards`,
-  the queue) is a scan's separate question, owned by KBN-50; and a column that
-  parses cleanly into the wrong JSON kind — `flags` holding `[]` where docs/03
-  declares an object — is a shape question this card leaves open, not a parse
-  failure it covers. Their `details` carry the `card` and the `column`: which
+  an ask infers for itself: those five asks answer the code **directly**, and an
+  ask that reaches one of those service calls from inside itself answers the same
+  body through the call it makes — the escalation `post_debrief` performs on
+  budget exhaustion flags `needs_human` through `cards.service.flag`, and
+  `housekeeping`'s lease sweep escalates the same way (02-routing), so a card
+  whose `flags` column cannot be read answers this code to whoever asked for a
+  failure to be recorded. That inheritance is what the guard's place in the
+  service buys, and it is stated here rather than left to be inferred. What
+  stays outside the set is an ask that consults one column **per row** over a
+  set of rows (`pickable`, `list_cards`, the queue): that is a scan's separate
+  question, owned by KBN-50. And a column that parses cleanly into the wrong
+  JSON kind — `flags` holding `[]` where docs/03 declares an object — is a shape
+  question this card leaves open, not a parse failure it covers. Their `details` carry the `card` and the `column`: which
   column of which card to re-type is the whole of the caller's fix, and the fix
   is open to it — the repair is the same `update_card` call carrying
   well-formed text for that very column, since a replacement writes no reading
