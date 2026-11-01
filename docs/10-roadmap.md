@@ -136,6 +136,17 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
 3. Multi-agent on one card: currently forbidden (one lease). Revisit if
    L2 "plan agent" + L1 "execute agent" pairs prove worth it — would be a
    second lease *kind*, not a schema change.
+4. Whether a scan may ever answer **around** damaged rows. Settled for now
+   (KBN-50, 2026-11-01) the other way: a scan that consults a JSON column once
+   per row refuses as a whole and names every damaged row it read in one
+   refusal (06-conventions). The reading *not* built is the permissive one —
+   answer the rows that parse and name the ones left out in a `skipped` field of
+   the response body. It was refused, not forbidden: it would owe every verb of
+   06-tools a field no other verb has, and it would make the two channels an
+   escalation arrives by (`card list --flag needs_human`, `card next`) the place
+   a card goes missing unless the caller reads a footer. Reopen it if a whole
+   queue refusing over one hand-typed column turns out costlier in practice than
+   a listing the reader has to audit.
 
 Settled on 2026-10-29, and written where the behavior lives rather than here:
 what a `merged` report does beyond writing the ledger row (07-merging — the
