@@ -36,18 +36,33 @@ expectations throughout:
 The compact row is unchanged: the same five fields, and this suite pins them so
 a filter cannot smuggle descriptions into the listing.
 
+KBN-53 extended this file with the half scoping left open: a listing that names
+no project. The terminal's `--project` is required, so an ask that types none is
+answered with argparse usage text on stderr and exit 2 — the same answer
+`card next` already gives — and the rows one project answers are never another
+project's at either door, the `known` vocabulary of a refused label included.
+The unscoped read those doors used to reach is gone from the service layer, so a
+caller cannot build it (acceptance A1-A4).
+
 A test that drives the CLI stays synchronous — the CLI runs its own event loop,
 so the wire work is reached through `asyncio.run` around a helper
 (tests/test_mcp_tools.py).
 """
 
 import asyncio
+import inspect
+import io
 import json
+from contextlib import redirect_stderr, redirect_stdout
 
 import httpx2
+import pytest
+from kabanai.cli import main
 from kabanai.core.config import resolve_system_settings
 from kabanai.mcp import Door
 from kabanai.modules.cards.models import FLAG_KEYS
+from kabanai.modules.cards.repo import distinct_labels
+from kabanai.modules.cards.service import list_rows, list_stage
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
@@ -500,3 +515,318 @@ def test_filters_narrow_the_queue_without_replacing_its_order_or_its_cut(
     code, cut_cli, err = _cli_list(call, stage="ready", label="queue", limit="2")
     assert code == 0, f"the terminal refused a limit beside a filter: {err}"
     assert cut_cli == cut["cards"], f"the doors disagree on the same cut: mcp={cut} cli={cut_cli}"
+
+
+def _grammar_ask(board: str, argv: list[str]) -> tuple[int | str | None, str, str]:
+    """A terminal ask whose argparse answer is readable rather than swallowed.
+
+    conftest's `cli` returns (code, stdout, stderr) only when the call *returned*: a
+    parser error raises SystemExit out of its redirects, and the usage text — which is
+    the whole answer KBN-53 pins — leaves with the buffer. So this test owns its own
+    redirects around `kabanai.cli.main` and hands the SystemExit's own code back (the
+    same way tests/test_card_update_cli.py reads it), which the caller compares to 2.
+    """
+
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err), pytest.raises(SystemExit) as stop:
+        main(["--db", board, *argv])
+    return stop.value.code, out.getvalue(), err.getvalue()
+
+
+def _rows_of(answer: dict | list) -> list[dict]:
+    """The rows of a listing answer, whichever door printed it.
+
+    The MCP door answers `{"cards": [...]}`, while the terminal prints the row array as
+    its whole body — and `_cli_list` keeps the pre-existing annotation that calls that
+    body a dict. A test that wants one field of one row has to say which shape it holds,
+    so it says it once here instead of re-typing a helper the rest of the suite leans on.
+    """
+
+    rows = answer["cards"] if isinstance(answer, dict) else answer
+    assert isinstance(rows, list), f"a listing answered no row array: {answer}"
+    found = [row for row in rows if isinstance(row, dict)]
+    assert len(found) == len(rows), f"a listing row was not an object: {rows}"
+    return found
+
+
+def _keys_of(answer: dict | list) -> list[str]:
+    """The card keys a listing answered, in the order it answered them."""
+
+    return [str(row["key"]) for row in _rows_of(answer)]
+
+
+async def _wire_ask(token: str, tool: str, arguments: dict) -> tuple[bool, dict | None]:
+    """One wire ask that may be answered with an error instead of content.
+
+    `_call` insists the door returned structured content, which is the right pin for an
+    ask the door accepted. An ask that names no project has to be read for the rows it
+    does **not** answer, so this variant hands both halves of the answer back untouched.
+    """
+
+    origin = resolve_system_settings().serving.origin
+    door = Door()
+    http = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=door.app),
+        base_url=origin,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    async with door.manager.run(), Client(
+        streamable_http_client(f"{origin}{door.path}", http_client=http),
+        raise_exceptions=True,
+    ) as client:
+        answer = await client.call_tool(tool, arguments)
+    content = None if answer.structured_content is None else dict(answer.structured_content)
+    return bool(answer.is_error), content
+
+
+def _ask(token: str, tool: str, arguments: dict) -> tuple[bool, dict | None]:
+    """The same call from a synchronous test (see `_call`)."""
+
+    return asyncio.run(_wire_ask(token, tool, arguments))
+
+
+def _card_in(
+    call,
+    project: str,
+    actor: str,
+    title: str,
+    *,
+    label: str | None = None,
+) -> str:
+    """A card in a named project, the way that project's human creates one."""
+
+    argv = ["card", "add", "--project", project, "--actor", actor, "--title", title]
+    if label is not None:
+        argv += ["--label", label]
+    code, body, err = call(argv)
+    assert code == 0, f"the board refused the {project} card: {err}"
+    return str(body["key"])
+
+
+def test_a_listing_that_names_no_project_is_a_grammar_error(played, board) -> None:
+    """Acceptance A1, first half: the terminal asks for a project or prints usage.
+
+    docs/06 types `list_cards` with `project` given, and the terminal was the one door
+    that let it be dropped — the card's own repro is `card list --stage backlog`
+    answering `PKB-1` beside the `KBN` rows. The answer it gives is argparse's: usage
+    text on stderr, exit 2, no rows on stdout. It is compared to `card next`, whose
+    `--project` was always required, because the card owes "the same answer `card next`
+    already gives" and forbids inventing a refusal code for an omitted flag. The usage
+    line itself is part of the pin: `--project` is printed unbracketed there, which is
+    how the grammar says the flag is not optional.
+    """
+
+    required = "the following arguments are required: --project"
+
+    code, out, err = _grammar_ask(board, ["card", "list", "--stage", "backlog"])
+    assert code == 2, f"an unscoped listing answered something else: code={code} stdout={out}"
+    assert required in err, f"the answer did not name the missing flag: {err}"
+    usage = err.split("error:")[0]
+    assert "--project" in usage and "[--project" not in usage, (
+        f"the usage line still shows --project as optional: {usage}"
+    )
+    assert out == "", f"the terminal printed rows beside its grammar error: {out}"
+
+    next_code, next_out, next_err = _grammar_ask(board, ["card", "next", "--actor", "llipox"])
+    assert next_code == 2, f"`card next` no longer answers its own grammar error: {next_err}"
+    assert required in next_err, f"`card next` names the same omission differently: {next_err}"
+    assert required in err.split("error:")[1], (
+        f"the two verbs do not end on the same sentence: list={err!r} next={next_err!r}"
+    )
+    assert out == next_out == "", "a verb printed rows for a flag it was never given"
+
+
+def test_each_project_answers_only_its_own_rows_at_both_doors(played, call) -> None:
+    """Acceptance A1, second half, and A4's row: a listing is one project's listing.
+
+    The fixture board carries one card in each project. `card list --project kaban` and
+    the MCP `list_cards` for `kaban` answer the same rows, and `--project kild` with the
+    `kild` token answers the same *other* rows — each door pair compared to itself, the
+    two projects compared to each other, and the two key sets disjoint. The rows keep
+    exactly the five fields docs/06 names, no `project` among them: the scope is what
+    answers "which project is this row in", not a new key (ruling 4). The MCP door's own
+    half — an ask with no `project` at all — is read here as behavior, not only as the
+    schema pin in tests/test_mcp_tools.py.
+    """
+
+    kaban_token = str(played["tokens"]["kaban"])
+    kild_token = str(played["tokens"]["kild"])
+
+    kaban_mcp = _door_list(kaban_token)["cards"]
+    kild_mcp = _call(kild_token, "list_cards", {"project": "kild", "limit": 50})["cards"]
+    code, kaban_cli, err = _cli_list(call)
+    assert code == 0, f"the scoped terminal listing refused: {err}"
+    kild_code, kild_cli, kild_err = call(["card", "list", "--project", "kild"])
+    assert kild_code == 0, f"the terminal refused the other project's listing: {kild_err}"
+
+    assert kaban_cli == kaban_mcp, f"the doors disagree on `kaban`: cli={kaban_cli} mcp={kaban_mcp}"
+    assert kild_cli == kild_mcp, f"the doors disagree on `kild`: cli={kild_cli} mcp={kild_mcp}"
+    assert _keys_of(kaban_cli) == ["KBN-1"], (
+        f"the terminal did not answer exactly `kaban`s own card: {kaban_cli}"
+    )
+    assert _keys_of(kild_cli) == ["KLD-1"], (
+        f"the terminal did not answer exactly `kild`s own card: {kild_cli}"
+    )
+    assert _keys_of(kaban_mcp) == ["KBN-1"], (
+        f"the door did not answer exactly `kaban`s own card: {kaban_mcp}"
+    )
+    assert _keys_of(kild_mcp) == ["KLD-1"], (
+        f"the door did not answer exactly `kild`s own card: {kild_mcp}"
+    )
+    kaban_keys = set(_keys_of(kaban_cli))
+    kild_keys = set(_keys_of(kild_cli))
+    assert not kaban_keys & kild_keys, (
+        f"the two projects answer a row in common: {kaban_keys} {kild_keys}"
+    )
+    for row in [*_rows_of(kaban_cli), *_rows_of(kild_cli)]:
+        assert set(row) == ROW, f"the listing widened the row docs/06 fixes: {row}"
+        assert "project" not in row, f"a row had to say which project it is in: {row}"
+
+    refused, content = _ask(kaban_token, "list_cards", {"limit": 50})
+    assert refused, f"the door answered an ask that named no project: {content}"
+    assert content is None or "cards" not in content, (
+        f"the door answered rows for a project-less ask: {content}"
+    )
+
+
+def test_a_named_project_that_does_not_resolve_is_refused_at_both_doors(
+    played, call, refusal_code
+) -> None:
+    """The other half of naming a project: a name that resolves to nothing.
+
+    With the resolution unconditional, `UNKNOWN_PROJECT` is now on the path both doors
+    take, and it stays the code docs/06 gives a project that is named but does not
+    resolve — not an empty list, and not the whole store.
+    """
+
+    code, body, err = call(["card", "list", "--project", "nosuchproject"])
+    assert code == 1, f"an unresolvable project answered normally: code={code} body={body}"
+    assert refusal_code(err) == "UNKNOWN_PROJECT", f"another code answered it: {err}"
+    assert body == {}, f"the terminal printed rows beside the refusal: {body}"
+
+    door = _call(str(played["tokens"]["kaban"]), "list_cards", {"project": "nosuch", "limit": 50})
+    assert door.get("error", {}).get("code") == "UNKNOWN_PROJECT", (
+        f"the MCP door answered an unresolvable project with something else: {door}"
+    )
+    assert "cards" not in door, f"the door answered rows for a project that is not there: {door}"
+
+
+def test_a_refused_label_names_only_the_named_projects_vocabulary_at_both_doors(
+    played, call, refusal_code
+) -> None:
+    """Acceptance A3: whose vocabulary a refusal offers, in both directions.
+
+    One label per project (`translation` in `kaban`, `porting` in `kild`), and each
+    project asked for the other's word. Each refusal carries **its own** known list — the
+    doors compared to each other, the projects compared to each other — and each label
+    does resolve in the project that carries it, so the refusal cannot be read as "no such
+    label anywhere". Before KBN-53 the resolution read every project the store holds, so
+    `kaban` answered a caller with `porting`: the vocabulary of a project the caller was
+    never granted.
+    """
+
+    kaban_token = str(played["tokens"]["kaban"])
+    kild_token = str(played["tokens"]["kild"])
+    kaban_card = _card(call, "a card carrying a kaban-only label", label="translation")
+    kild_card = _card_in(
+        call, "kild", "pavel", "a card carrying a kild-only label", label="porting"
+    )
+
+    # Each word resolves at home, so the crossing below is about the border, not the word.
+    home = _call(
+        kaban_token,
+        "list_cards",
+        {"project": "kaban", "limit": 50, "label": "translation"},
+    )
+    assert "error" not in home, f"`kaban` refuses its own label: {home}"
+    assert [row["key"] for row in home["cards"]] == [kaban_card], (
+        f"the label filter no longer answers its own carrier: {home}"
+    )
+    away_home = _call(
+        kild_token,
+        "list_cards",
+        {"project": "kild", "limit": 50, "label": "porting"},
+    )
+    assert "error" not in away_home, f"`kild` refuses its own label: {away_home}"
+    assert [row["key"] for row in away_home["cards"]] == [kild_card], (
+        f"the other project's filter no longer answers its carrier: {away_home}"
+    )
+
+    crossed = _call(
+        kaban_token,
+        "list_cards",
+        {"project": "kaban", "limit": 50, "label": "porting"},
+    )
+    assert crossed.get("error", {}).get("code") == "UNKNOWN_LABEL", (
+        f"a label carried only by `kild` resolved in `kaban`: {crossed}"
+    )
+    assert crossed["error"]["details"]["known"] == ["translation"], (
+        f"`kaban`s refusal did not offer exactly `kaban`s labels: {crossed['error']}"
+    )
+    assert crossed["error"]["legal"] == crossed["error"]["details"]["known"], (
+        f"`legal` is not the known list the caller can pick from: {crossed['error']}"
+    )
+    assert "kaban" in crossed["error"]["message"], (
+        f"the refusal did not say which project it scanned: {crossed['error']}"
+    )
+    code, body, err = _cli_list(call, label="porting")
+    assert code == 1, f"the terminal resolved the other project's label: code={code} body={body}"
+    assert refusal_code(err) == "UNKNOWN_LABEL", f"another code answered it: {err}"
+    assert json.loads(err)["error"]["details"] == crossed["error"]["details"], (
+        f"the doors offer different label vocabularies for one project: "
+        f"mcp={crossed['error']['details']} cli={json.loads(err)['error']['details']}"
+    )
+    assert body == {}, f"the terminal printed rows beside the refusal: {body}"
+
+    back = _call(
+        kild_token,
+        "list_cards",
+        {"project": "kild", "limit": 50, "label": "translation"},
+    )
+    assert back.get("error", {}).get("code") == "UNKNOWN_LABEL", (
+        f"a label carried only by `kaban` resolved in `kild`: {back}"
+    )
+    assert back["error"]["details"]["known"] == ["porting"], (
+        f"`kild`s refusal did not offer exactly `kild`s labels: {back['error']}"
+    )
+    code, body, err = call(["card", "list", "--project", "kild", "--label", "translation"])
+    assert code == 1, f"the terminal resolved a foreign label at the other project: {body}"
+    assert refusal_code(err) == "UNKNOWN_LABEL", f"another code answered it: {err}"
+    assert json.loads(err)["error"]["details"] == back["error"]["details"], (
+        f"the doors offer different vocabularies for `kild`: "
+        f"mcp={back['error']['details']} cli={json.loads(err)['error']['details']}"
+    )
+    assert "translation" not in json.dumps(back["error"]["details"]["known"]), (
+        f"the known list leaked `kaban`s label into `kild`s refusal: {back['error']}"
+    )
+    assert json.dumps(back["error"]["details"]) != json.dumps(crossed["error"]["details"]), (
+        "both projects answered the same known list, which is the leak this test names"
+    )
+
+
+def test_no_listing_signature_carries_an_unscoped_default(board) -> None:
+    """Acceptance A2: the defaults that let an unscoped scan be built are gone.
+
+    The gate that enforces this is `uv run pyright`: with no default on the project
+    parameter, any call that omits it is a type error, and the suite's own calls all
+    name one. This test is the belt under that gate — the three signatures docs/06's
+    `list_cards` read depends on, read from `inspect`, so a default restored later is
+    caught by the pytest gate too, and the wide scan is not reachable again quietly.
+    """
+
+    for fn in (list_rows, list_stage):
+        parameter = inspect.signature(fn).parameters["project_ref"]
+        assert parameter.default is inspect.Parameter.empty, (
+            f"`{fn.__name__}` grew a project default back: {parameter.default!r}"
+        )
+        assert parameter.annotation in (str, "str"), (
+            f"`{fn.__name__}` takes something that may be no project at all: "
+            f"{parameter.annotation!r}"
+        )
+    labels = inspect.signature(distinct_labels).parameters["project_id"]
+    assert labels.default is inspect.Parameter.empty, (
+        f"`distinct_labels` can be asked unscoped again: {labels.default!r}"
+    )
+    assert labels.annotation in (str, "str"), (
+        f"`distinct_labels` takes something that may be no project at all: {labels.annotation!r}"
+    )
