@@ -50,15 +50,19 @@ async def find(conn, ref: str) -> CardRow | None:
 async def list_cards(
     conn,
     *,
-    project_id: str | None = None,
+    project_id: str,
     stage: str | None = None,
     stage_in: set[str] | None = None,
 ) -> list[CardRow]:
-    """Queue reads, ordered by the docs/03 queue index columns."""
+    """Queue reads, ordered by the docs/03 queue index columns.
 
-    stmt = select(CARDS)
-    if project_id is not None:
-        stmt = stmt.where(CARDS.c.project_id == project_id)
+    The project is not optional (docs/06 `list_cards`, 09-server-internals): a
+    queue read is one project's queue, so a caller has to say which one it
+    means. A read with no project would be a scan of every project the store
+    holds, and no caller of this function has ever asked for one.
+    """
+
+    stmt = select(CARDS).where(CARDS.c.project_id == project_id)
     if stage is not None:
         stmt = stmt.where(CARDS.c.stage == stage)
     if stage_in is not None:
@@ -72,22 +76,21 @@ async def list_cards(
     return [CardRow(**hit._asdict()) for hit in await conn.execute(stmt)]
 
 
-async def distinct_labels(conn, *, project_id: str | None = None) -> list[str]:
-    """Every label some card here carries, sorted and deduped (docs/06 `list_cards`).
+async def distinct_labels(conn, *, project_id: str) -> list[str]:
+    """Every label some card of one named project carries, sorted and deduped.
 
     M1 keeps no label registry, so "known to this build" can only be read off the
     rows: a `list_cards` filter naming a label has nothing else to resolve against,
     and the refusal for an unresolved one has to carry this same list (the `known`
-    list of 06-conventions) or the caller is sent off guessing. The JSON parse lives
-    here because the column read lives here (docs/09: repo owns the SQL); no JSON
-    function appears in the statement, because that would be a driver dialect and
-    the deployment store is PostgreSQL (09-Stack). Unscoped (no project) is the
-    same scope the listing itself takes: the labels of every project it reads.
+    list of 06-conventions) or the caller is sent off guessing. The project is
+    required because that list is the answer a refusal hands a caller: unscoped, it
+    would name one project's vocabulary to a caller scoped to another (docs/06
+    `list_cards`). The JSON parse lives here because the column read lives here
+    (docs/09: repo owns the SQL); no JSON function appears in the statement, because
+    that would be a driver dialect and the deployment store is PostgreSQL (09-Stack).
     """
 
-    stmt = select(CARDS.c.labels)
-    if project_id is not None:
-        stmt = stmt.where(CARDS.c.project_id == project_id)
+    stmt = select(CARDS.c.labels).where(CARDS.c.project_id == project_id)
     found: set[str] = set()
     for hit in await conn.execute(stmt):
         found.update(str(label) for label in json.loads(hit[0]))

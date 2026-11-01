@@ -276,7 +276,7 @@ class _Parser:
         mv.add_argument("--actor", required=True)
         mv.add_argument("--reason", required=True)
         lst = self.group("card").add_parser("list")
-        lst.add_argument("--project")
+        lst.add_argument("--project", required=True)
         lst.add_argument("--stage")
         lst.add_argument("--limit", type=int)
         lst.add_argument("--domain")

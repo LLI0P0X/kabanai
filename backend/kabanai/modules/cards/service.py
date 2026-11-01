@@ -1272,7 +1272,7 @@ async def pickable(
 async def list_stage(
     conn,
     *,
-    project_ref: str | None = None,
+    project_ref: str,
     stage: str | None = None,
     domain: str | None = None,
     label: str | None = None,
@@ -1286,6 +1286,12 @@ async def list_stage(
     exclusion above and the repo's queue ordering run regardless of any filter,
     and `limit` cuts what survives all of them.
 
+    `project_ref` is required — a name or an id, addressed the way every other
+    card read addresses a project — because an unscoped listing is not a feature
+    these docs designed (docs/06 `list_cards`) but a caller that forgot to say
+    which project it means. With no default to fall back on, the label
+    vocabulary below can only ever be the named project's.
+
     The two name filters resolve against sets the board knows, each refused by
     its own code (06-conventions) rather than answered with an empty list:
     `flag` against the closed set `flag_card` writes — `blocked_by` is a link,
@@ -1298,16 +1304,14 @@ async def list_stage(
     that is a true fact about the board while an unresolved name is a typo.
     """
 
-    project_id = None
-    if project_ref is not None:
-        project_id = (await find_project(conn, project_ref)).id
+    project_id = (await find_project(conn, project_ref)).id
     if label is not None:
         known = await distinct_labels(conn, project_id=project_id)
         if label not in known:
             raise reject(
                 UNKNOWN_LABEL,
-                f"label {label} is carried by no card here; the labels this "
-                f"board knows are {known}",
+                f"label {label} is carried by no card of {project_ref}; the "
+                f"labels {project_ref} carries are {known}",
                 legal=known,
                 details={"label": label, "known": known},
             )
@@ -1335,7 +1339,7 @@ async def list_stage(
 async def list_rows(
     conn,
     *,
-    project_ref: str | None = None,
+    project_ref: str,
     stage: str | None = None,
     domain: str | None = None,
     label: str | None = None,
@@ -1347,6 +1351,11 @@ async def list_rows(
     The queue is what an agent scans before it picks, so the columns it selects on
     are the whole answer — descriptions belong to `get_card`, one card at a time.
     Both doors call this one function; neither builds rows of its own.
+
+    `project_ref` is required (docs/06 `list_cards`): these are one project's
+    rows, so the projection stays at the five fields the row names and carries no
+    project of its own — a key already says which project a card belongs to (03:
+    `key = prefix || '-' || number`).
     """
 
     return [
