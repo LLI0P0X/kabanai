@@ -639,6 +639,15 @@ async def flag(
     not a flag, so that key is routed to `link` (and audited as `card.linked`)
     instead of landing in the `flags` column. Clearing `needs_human` is a human
     decision: an agent may not silence the escalation signal raised on its behalf.
+
+    The ask rewrites the `flags` column, so it reads that column first, and it reads
+    it through `parse_column`: text that does not parse into the JSON docs/03
+    declares for it is refused `MALFORMED_COLUMN` naming the card and the column
+    (docs/06 06-conventions, KBN-49). The guard sits here rather than at a door
+    because a consult is not a transport detail — the refusal is what the whole ask
+    answers, and it writes nothing: no `flags` column, no `card.flagged` row and no
+    `updated_at` bump. Reading the damage as *no flags set* would let the ask
+    overwrite a value the board could not read, which docs/06 refuses everywhere.
     """
 
     card = await find_card(conn, card_ref)
@@ -670,7 +679,7 @@ async def flag(
             "a signal escalation raised on its behalf",
             legal=sorted(FLAG_KEYS - {"needs_human"}),
         )
-    flags = json.loads(card.flags)
+    flags = parse_column("flags", card.flags, card_key=card.key)
     for name in drop:
         flags.pop(name, None)
     flags.update(wanted)
@@ -1184,11 +1193,27 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
         # "no row": a `spike` card that *did* register a branch is held to the normal rule —
         # the label exempts the branch, not the reporting (docs/02, verbatim) — so a spike
         # with an `open` report still cannot be done.
+        #
+        # The `spike` half of this condition is the only place the gate consults the
+        # card's own `labels` column, and it is consulted **after** the ledger has
+        # been read and found nothing merged (docs/06 06-conventions, KBN-49): a
+        # merged report settles the gate on its own, so a `labels` column nobody can
+        # parse stands in nobody's way and a card the ledger calls merged still
+        # reaches `done`. With nothing merged the exemption genuinely needs that
+        # column, so the parse goes through `parse_column` and text that will not
+        # parse answers `MALFORMED_COLUMN` naming the card and the column — never
+        # `ILLEGAL_MOVE`, whose `legal` set would send the caller off looking for
+        # another stage while the only broken thing is a column, and never a reading
+        # of unreadable labels as *not a spike*, which would settle a card's fate on
+        # a value the board could not read. Keeping the call inside this condition is
+        # what keeps that ordering: it is not a guard to hoist.
         rows = list(await branch_rows(conn, card_id=card.id))
         merged = [row for row in rows if row.status == "merged"]
         if card.branch is not None:
             merged = [row for row in merged if row.branch == card.branch]
-        if not merged and not (SPIKE_LABEL in json.loads(card.labels) and not rows):
+        if not merged and not (
+            SPIKE_LABEL in parse_column("labels", card.labels, card_key=card.key) and not rows
+        ):
             # The sentence has to be true about the ledger the caller can go and read
             # (docs/06: a refusal carries `details` that let the caller act). A card may
             # carry reports for several branches, so "no merged branch for it" is false
