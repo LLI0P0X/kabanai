@@ -202,11 +202,21 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   set of rows (`pickable`, `list_cards`, the queue): that is a scan's separate
   question, owned by KBN-50. And a column that parses cleanly into the wrong
   JSON kind — `flags` holding `[]` where docs/03 declares an object — is a shape
-  question this card leaves open, not a parse failure it covers. Their `details` carry the `card` and the `column`: which
-  column of which card to re-type is the whole of the caller's fix, and the fix
-  is open to it — the repair is the same `update_card` call carrying
-  well-formed text for that very column, since a replacement writes no reading
-  of the value it overwrites. A refused consult writes nothing of its own: the
+  question this card leaves open, not a parse failure it covers. Their `details`
+  carry the `card` and the `column`: which column of which card to re-type is the
+  whole of the caller's fix, and for the columns `update_card` writes that fix is
+  open to it — the repair is the same `update_card` call carrying well-formed
+  text for that very column, since a replacement writes no reading of the value
+  it overwrites. For `flags` it is not, and this card says so rather than letting
+  that sentence stand over a column it does not fit: `flag_card` is the only ask
+  that writes `flags`, `update_card` refuses the column as not editable (its
+  refusal names `flag` as the route), and the flag ask reads the column before it
+  can rewrite it — so the ask that could repair the damage is the ask the damage
+  refuses. A `flags` row this build damaged is repaired repository-side, by
+  whoever holds the file, which is the actor these docs have always assumed for
+  stored damage; a door that could re-type one is its own card. Either way the
+  refusal names the column, so nobody has to guess which one to fix. A refused
+  consult writes nothing of its own: the
   flag ask leaves the row's flags as they were, publishes no `card.flagged` row
   and bumps no `updated_at`, and the refused stage move keeps the card in the
   stage it stood in and writes no `card.moved` row (02-rules).
