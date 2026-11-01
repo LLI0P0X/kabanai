@@ -51,6 +51,7 @@ from ..attempts.repo import (
 )
 from ..gitops.repo import branch_rows
 from ..projects.service import find_project, next_card_number, resolve
+from .columns import ScanColumns, parse_column
 from .events import MODULE
 from .models import (
     FLAG_KEYS,
@@ -229,29 +230,10 @@ def require_list_shape(column: str, value: Any) -> None:
             )
 
 
-def parse_column(column: str, text: Any, *, card_key: str) -> Any:
-    """A JSON column stored as text (docs/03), parsed on the way out.
-
-    The read path keeps parsing what it is handed — this is that parse, and the
-    only one — but stored text that will not parse is refused by name: docs/06
-    `MALFORMED_COLUMN` (06-conventions, KBN-46). The two other answers are closed
-    to this board: a traceback out of a service, and the same ask answered with
-    the column quietly left out (an omitted `VERIFICATION` would show an agent a
-    card with no declared gate, which is the column the `review_queue` entry gate
-    reads, docs/02). `details` carry the `card` and the `column` — the pair the
-    caller repairs with a replacement `update_card` carrying well-formed text,
-    since a replacement writes no reading of the value it overwrites.
-    """
-
-    try:
-        return json.loads(text)
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise reject(
-            MALFORMED_COLUMN,
-            f"the {column} column of this card holds text that does not parse as "
-            "the JSON docs/03 declares for it",
-            details={"card": card_key, "column": column},
-        ) from exc
+# `parse_column` lives in `.columns` now (KBN-50): the repo's own label scan has
+# to reach the same parse, and `repo.py` may not import the service that imports
+# it. It is imported above, so a caller that reached it through `cards.service` —
+# the compact `card show` projection in `cli.py` — still reaches the one parse.
 
 
 def _list_column(column: str, text: Any, *, card_key: str) -> list:
@@ -1252,20 +1234,37 @@ async def pickable(
 ) -> list[CardRow]:
     """Pickup filter (docs/05 step 1-3): `ready`, unblocked, not `needs_human`,
     level and domain eligible; sorted priority asc then created_at asc (FIFO
-    within a priority band, to prevent starvation)."""
+    within a priority band, to prevent starvation).
+
+    This is a **scan** in the sense docs/06 06-conventions means (KBN-50): it
+    consults the `flags` column once per row to drop the `needs_human` cards, so
+    one `ready` card it reaches whose `flags` text will not parse refuses the
+    whole queue `MALFORMED_COLUMN`, naming every damaged row in one refusal —
+    never `NO_TASK`, which the caller of this function would raise on the empty
+    list, and never the pick the readable rows alone would hand back. `NO_TASK` is
+    a claim about the board, and a scan that refused to read its rows cannot make
+    it. A card an open `blocked_by` link holds is out of the queue before its
+    column is parsed, so damage on a blocked card does not shut a pick; no other
+    stage and no other column is consulted here.
+    """
 
     rows = await list_cards(conn, project_id=project_id, stage="ready")
+    scan = ScanColumns()
     chosen: list[CardRow] = []
     for row in rows:
         if await blocking_open(conn, row.id):
             continue
-        if json.loads(row.flags).get("needs_human") is True:
+        flags = scan.parse("flags", row.flags, card_key=row.key)
+        if flags is None:
+            continue
+        if flags.get("needs_human") is True:
             continue
         if level is not None and row.min_level > level:
             continue
         if domains and row.domain not in domains:
             continue
         chosen.append(row)
+    scan.refuse()
     return sorted(chosen, key=lambda row: (row.priority, row.created_at, row.number))
 
 
@@ -1302,19 +1301,26 @@ async def list_stage(
     name refuses even when some other filter would have emptied the answer; a
     name that resolves but survives no filter answers the empty list, because
     that is a true fact about the board while an unresolved name is a typo.
+
+    A `label` or `flag` filter turns this read into a **scan** in the sense
+    docs/06 06-conventions means (KBN-50): it consults a JSON column once per row,
+    so one row it reaches whose stored text will not parse refuses the whole
+    listing `MALFORMED_COLUMN`, with `details.malformed` naming **every** damaged
+    row and `details.count` their number — no partial listing, and no empty list
+    standing in for rows the board could not read. The order inside that scan is
+    decided here rather than left to whatever the code happens to do first: the
+    closed-set `flag` check answers **before** any column is read (the flag set is
+    a registry, no scan can change it, and an ask already wrong by its argument
+    should not pay for a read to learn so); damaged `labels` **outrank**
+    `UNKNOWN_LABEL`, whose `legal` and `details.known` are built out of exactly
+    the unreadable rows, so answering that refusal would ship a vocabulary the
+    board made up; and damage **outranks** the `limit` cut, because the consult
+    runs where the filters run. A listing that types neither filter consults no
+    JSON column at all — the compact row `list_rows` projects parses none — so it
+    still answers over a project whose rows hold damaged text.
     """
 
     project_id = (await find_project(conn, project_ref)).id
-    if label is not None:
-        known = await distinct_labels(conn, project_id=project_id)
-        if label not in known:
-            raise reject(
-                UNKNOWN_LABEL,
-                f"label {label} is carried by no card of {project_ref}; the "
-                f"labels {project_ref} carries are {known}",
-                legal=known,
-                details={"label": label, "known": known},
-            )
     if flag is not None and flag not in FLAG_KEYS:
         raise reject(
             UNKNOWN_FLAG,
@@ -1324,15 +1330,46 @@ async def list_stage(
             legal=sorted(FLAG_KEYS),
             details={"flag": flag, "known": sorted(FLAG_KEYS)},
         )
+    scan = ScanColumns()
     rows = await list_cards(conn, project_id=project_id, stage=stage)
     if stage in ("ready", "in_progress", "review_queue", "in_review"):
         rows = [row for row in rows if not await blocking_open(conn, row.id)]
     if domain is not None:
         rows = [row for row in rows if row.domain == domain]
+    unresolved: str | None = None
+    vocabulary: list[str] = []
     if label is not None:
-        rows = [row for row in rows if label in json.loads(row.labels)]
+        # The vocabulary read reaches every row of the named project, stage or
+        # domain filter or none, so damaged `labels` cannot hide behind a cut.
+        vocabulary = await distinct_labels(conn, project_id=project_id, scan=scan)
+        # An unresolved label is remembered here and answered after the scan is
+        # read: a scan that found damage refuses `MALFORMED_COLUMN` before it can
+        # answer `UNKNOWN_LABEL`, whose `legal` and `known` lists are built out of
+        # exactly the rows the board could not read (docs/06, KBN-50). Deferring it
+        # also lets a `flag` filter run its own consult, so one refusal names the
+        # damage of both columns of one ask.
+        if label not in vocabulary:
+            unresolved = label
+        rows = [
+            row
+            for row in rows
+            if label in (scan.parse("labels", row.labels, card_key=row.key) or [])
+        ]
     if flag is not None:
-        rows = [row for row in rows if json.loads(row.flags).get(flag)]
+        rows = [
+            row
+            for row in rows
+            if (scan.parse("flags", row.flags, card_key=row.key) or {}).get(flag)
+        ]
+    scan.refuse()
+    if unresolved is not None:
+        raise reject(
+            UNKNOWN_LABEL,
+            f"label {unresolved} is carried by no card of {project_ref}; the "
+            f"labels {project_ref} carries are {vocabulary}",
+            legal=vocabulary,
+            details={"label": unresolved, "known": vocabulary},
+        )
     return rows[:limit] if limit is not None else rows
 
 

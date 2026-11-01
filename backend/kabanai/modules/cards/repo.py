@@ -15,6 +15,7 @@ from sqlalchemy import delete, insert, select, update
 from ...core.dtime import now_text
 from ...core.ulid import new_ulid
 from ...events.bus import EVENTS_TABLE
+from .columns import ScanColumns
 from .models import CARD_LINKS, CARDS, CardRow, LinkRow
 
 WRITABLE = (
@@ -76,7 +77,9 @@ async def list_cards(
     return [CardRow(**hit._asdict()) for hit in await conn.execute(stmt)]
 
 
-async def distinct_labels(conn, *, project_id: str) -> list[str]:
+async def distinct_labels(
+    conn, *, project_id: str, scan: ScanColumns | None = None
+) -> list[str]:
     """Every label some card of one named project carries, sorted and deduped.
 
     M1 keeps no label registry, so "known to this build" can only be read off the
@@ -88,12 +91,31 @@ async def distinct_labels(conn, *, project_id: str) -> list[str]:
     `list_cards`). The JSON parse lives here because the column read lives here
     (docs/09: repo owns the SQL); no JSON function appears in the statement, because
     that would be a driver dialect and the deployment store is PostgreSQL (09-Stack).
+
+    This read **is** a scan in the sense docs/06 06-conventions means (KBN-50): it
+    consults the `labels` column once per row, so one row of this project holding
+    text that will not parse refuses the ask rather than contributing nothing to
+    the vocabulary. A damaged row is never skipped into a partial answer — the
+    `known` list an `UNKNOWN_LABEL` refusal hands a caller is built out of these
+    very rows, so a vocabulary with a hole in it would be a board the caller
+    cannot trust. A caller mid-scan passes its own `scan` guard so the damage this
+    read found is named in the **same** refusal as the damage the rest of its scan
+    finds, one refusal naming every row; with no guard passed, this read refuses
+    for itself. The card `key` is selected because a refusal names the damaged row
+    the way its caller can re-type it — by key, never by id (docs/06: an id in a
+    refusal body is a fact the caller cannot act on).
     """
 
-    stmt = select(CARDS.c.labels).where(CARDS.c.project_id == project_id)
+    stmt = select(CARDS.c.key, CARDS.c.labels).where(CARDS.c.project_id == project_id)
+    guard = ScanColumns() if scan is None else scan
     found: set[str] = set()
     for hit in await conn.execute(stmt):
-        found.update(str(label) for label in json.loads(hit[0]))
+        parsed = guard.parse("labels", hit[1], card_key=hit[0])
+        if parsed is None:
+            continue
+        found.update(str(label) for label in parsed)
+    if scan is None:
+        guard.refuse()
     return sorted(found)
 
 
