@@ -357,6 +357,17 @@ it, the project read cuts it, and both closed models still refuse an unknown key
   is refused by the service with `MALFORMED_ARGUMENT` and the editable set in
   `legal`, at either door (06-conventions).
 
+- **A card scan says which project it scans.** `cards.service.list_rows` and
+  `list_stage` take a project (name or id, addressed as every other card read
+  does) and `cards.repo.list_cards` / `distinct_labels` take a project id, none of
+  them defaulted, so an unscoped scan cannot be built: it is a missing argument at
+  the type gate, not a wide read at runtime — which is also what keeps the label
+  vocabulary the `UNKNOWN_LABEL` refusal hands back (`legal`, `details.known`,
+  06-conventions) inside the project the caller named (06-tools `list_cards`). The
+  terminal keeps the grammar rule `kabanai card next` already has: `--project` is
+  required, and an ask that types none is argparse usage text on stderr with exit
+  2 — a grammar error, not a code of 06-conventions.
+
 ## Worker runner — lives where the agent lives
 
 **Does not exist in the MVP** (05-mvp) — humans start sessions by hand.
