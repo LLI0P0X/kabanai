@@ -173,12 +173,15 @@ def _shape_refusal(column: str, value: Any, why: str) -> Rejected:
     Its `details` carry the three facts the caller can act on — which field it
     sent, the shape docs/03 gives that column, and the value it sent — and it
     carries no `legal`, because the field is named right and only its value is
-    wrong (06-conventions).
+    wrong (06-conventions). The message names the column and not the call: a
+    create and an update refused by this one function have to answer with the
+    same body, whichever path carried the same badly shaped list (docs/06,
+    KBN-48).
     """
 
     return reject(
         MALFORMED_ARGUMENT,
-        f"the {column} of an update is carried as JSON text, and this one {why}",
+        f"the {column} of a card is carried as JSON text, and this one {why}",
         details={
             "field": column,
             "expected": LIST_COLUMNS[column]["expected"],
@@ -188,7 +191,7 @@ def _shape_refusal(column: str, value: Any, why: str) -> Rejected:
 
 
 def require_list_shape(column: str, value: Any) -> None:
-    """One list column's docs/03 grammar, read before anything of the edit is written.
+    """One list column's docs/03 grammar, read before anything of the write lands.
 
     docs/06 (06-conventions, KBN-46): a real list where text belongs, text that
     is not JSON, and JSON that parses into another shape are refused alike. The
@@ -197,6 +200,13 @@ def require_list_shape(column: str, value: Any) -> None:
     read cannot parse — and this module's own render indexes these very keys
     while measuring `limits.card_payload_tokens`, so a stored item missing one
     crashes the reading of a card whose writing answered success.
+
+    Both write paths call it (KBN-48): `update` is handed the column as text and
+    checks what it was given, `create` renders its Python values into exactly the
+    text the column would hold and checks that. One function, so the same badly
+    shaped list answers the same way from either path — and `details.received`
+    is the stored text in both cases, which is what makes the two answers the
+    same body rather than two wordings.
     """
 
     shape = LIST_COLUMNS[column]
@@ -426,12 +436,26 @@ async def create(
         "docs_notes": docs_notes,
         "canonical_hash": hash_token(title + description),
     }
+    # The four list columns arrive here as Python values and are rendered above
+    # into exactly the JSON text the column holds, so the guard docs/06 puts on
+    # an edit is read here on that same text: `create` and `update` call one
+    # function, and a create ask carrying the same badly shaped list as an edit
+    # ask is refused with the same body (docs/06 `MALFORMED_ARGUMENT`, service
+    # case, KBN-46 and KBN-48). It runs before the mint below and before the cap
+    # render, so a refused create consumes nothing at all — no row, no
+    # `card.created` event and no card number: the number this ask did not earn
+    # is still there for the next one.
+    for column in sorted(LIST_COLUMNS):
+        require_list_shape(column, fields[column])
     number = await next_card_number(conn, project_id=project.id)
     key = f"{project.prefix}-{number}"
     # The number is minted before the cap check, so a refused create sits in the
     # same transaction as the bump and rolls back with it — the card sequence does
     # not skip a number the card that would have used it never got (docs/09: one
-    # transaction per mutation). `branch` stays None: refinement sets it (docs/07).
+    # transaction per mutation). The cap can only be measured on a rendered
+    # payload, and that payload contains the key the mint produced; the shape
+    # guard above consumes nothing, so it runs before this line. `branch` stays
+    # None: refinement sets it (docs/07).
     prospective = {**fields, "branch": None, "key": key, "title_en": title}
     require_tokens(
         "card.payload",
