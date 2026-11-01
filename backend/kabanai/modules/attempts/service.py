@@ -54,6 +54,7 @@ from ..actors.service import (
     role_of,
     set_status,
 )
+from ..cards.columns import parse_column
 from ..cards.models import CardRow
 from ..cards.repo import links_of
 from ..cards.service import (
@@ -218,7 +219,16 @@ async def claim(conn, *, card_ref: str, actor_id: str) -> tuple[CardRow, Attempt
                 details={"blocked_by": blockers},
             )
         level = await level_of(conn, project_id=card.project_id, actor_id=actor_id)
-        if json.loads(card.flags).get("needs_human") is True and level is not None:
+        # docs/06 06-conventions (KBN-58): this is a single-card consult, so damaged
+        # `flags` text answers `MALFORMED_COLUMN` naming the card and the column, to
+        # whoever named it — the parse runs before the `level is not None` check
+        # below reads the caller's kind, so a human (level `None`) is refused the
+        # same body an agent is. Nothing of the claim has been written yet, so the
+        # refusal writes nothing.
+        if (
+            parse_column("flags", card.flags, card_key=card.key).get("needs_human") is True
+            and level is not None
+        ):
             raise reject(
                 ILLEGAL_MOVE,
                 f"{card.key} waits for a human; an agent may not claim it",
