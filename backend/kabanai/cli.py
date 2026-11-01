@@ -38,7 +38,14 @@ from .modules.attempts.service import (
 from .modules.attempts.service import (
     complete as complete_attempt,
 )
-from .modules.attempts.service import heartbeat, history, lease_of, next_task, post_debrief
+from .modules.attempts.service import (
+    heartbeat,
+    history,
+    lease_of,
+    next_task,
+    post_debrief,
+    reported_items,
+)
 from .modules.attempts.service import release as release_lease
 from .modules.cards.service import (
     comment,
@@ -648,6 +655,11 @@ async def _attempt_current(conn, args: argparse.Namespace) -> object:
 
 
 async def _attempt_history(conn, args: argparse.Namespace) -> object:
+    # docs/06 `get_attempts`: the terminal's rows are the door's rows. `reported_items`
+    # is the one parse both doors run, so an attempt cannot mean two things depending on
+    # which one a client read it through (KBN-52). The report is a copy of the column:
+    # an item with no `output_ref` answers no such key, and a stored verdict is not
+    # re-judged to agree with the attempt's `outcome`.
     rows = await history(conn, card_ref=args.card, limit=args.limit)
     return [
         {
@@ -656,6 +668,7 @@ async def _attempt_history(conn, args: argparse.Namespace) -> object:
             "status": row.status,
             "outcome": row.outcome,
             "failure_class": row.failure_class,
+            "verification_results": reported_items(row.verification_results),
         }
         for row in rows
     ]

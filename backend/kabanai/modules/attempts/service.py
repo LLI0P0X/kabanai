@@ -827,3 +827,30 @@ async def history(conn, *, card_ref: str, limit: int | None = None) -> list[Atte
     card = await find_card(conn, card_ref)
     return await for_card(conn, card_id=card.id, limit=limit)
 
+
+def reported_items(stored: str) -> list[dict[str, Any]]:
+    """The verification report one attempt stored (docs/03 `attempts.verification_results`).
+
+    One function turns the stored text into the stored items, and both doors call it
+    (docs/06 `get_attempts`): the parse is shared, the projections are not, so one
+    attempt cannot mean two things depending on which door a client read it through.
+
+    The read is a **copy**, not a repair. An item answers exactly the keys it was
+    stored with, so an item with no `output_ref` reads back carrying no such key —
+    filling it with `""` would claim the command produced no output where the stored
+    row says nobody recorded one, and `null` would be a third thing nobody reported.
+    Stored order is kept, repeats included: nothing is sorted, de-duplicated or
+    re-run, and a reported `ok: false` stays `false` even on an attempt whose
+    `outcome` is `success`. A report that contradicts a verdict is evidence a
+    reviewer needs to see as it stands, so the read re-judges nothing.
+
+    Shape belongs to the write path: `complete` reads every item at both doors before
+    the row closes (docs/06-conventions) and is the only writer of this column, so the
+    read asks nothing of the text beyond parsing it — no read-side guard, no cap, no
+    defaulting. The `review_queue` entry gate reads the column itself (docs/02-rules)
+    and is not this function's caller.
+    """
+
+    items: list[dict[str, Any]] = json.loads(stored)
+    return items
+

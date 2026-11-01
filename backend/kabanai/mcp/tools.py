@@ -29,7 +29,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from ..core.db import readonly, transaction
 from ..core.errors import NOT_IMPLEMENTED, UNKNOWN_PROJECT, Rejected, refusal, reject
 from ..modules.actors.service import authenticate, present
-from ..modules.attempts.service import claim, complete, find_attempt, history
+from ..modules.attempts.service import claim, complete, find_attempt, history, reported_items
 from ..modules.attempts.service import heartbeat as touch_lease
 from ..modules.attempts.service import next_task as pick_next
 from ..modules.attempts.service import post_debrief as file_debrief
@@ -272,7 +272,11 @@ async def list_cards(
 async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, object]:
     """docs/06 `get_attempts`: the debrief history, newest first.
 
-    An agent reads it before it retries: the summaries say what already failed.
+    An agent reads it before it retries: the summaries say what already failed. Every
+    entry also answers `verification_results`, the report that attempt stored, parsed by
+    `reported_items` — the same function the terminal calls, so the reviewer asking
+    "did that attempt run what this card declares, and what did each command say?" reads
+    the same report the producer read, as stored, with nothing repaired.
     """
 
     try:
@@ -287,6 +291,7 @@ async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, obj
                         "outcome": row.outcome,
                         "failure_class": row.failure_class,
                         "summary": row.summary,
+                        "verification_results": reported_items(row.verification_results),
                     }
                     for row in await history(conn, card_ref=card_key, limit=limit)
                 ]
