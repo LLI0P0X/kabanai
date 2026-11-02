@@ -51,7 +51,7 @@ from ..attempts.repo import (
 )
 from ..gitops.repo import branch_rows
 from ..projects.service import find_project, next_card_number, resolve
-from .columns import ScanColumns, parse_column
+from .columns import ScanColumns, parse_attempt_column, parse_column
 from .events import MODULE
 from .models import (
     FLAG_KEYS,
@@ -1138,10 +1138,26 @@ async def move(conn, *, card_ref: str, actor_id: str, to_stage: str, reason: str
                 ILLEGAL_MOVE,
                 f"entering review_queue requires complete_attempt(outcome=success) for {card.key}",
             )
+        # That report is a stored JSON column, so the gate reads it through the one
+        # guarded parse (docs/06-conventions, KBN-60): text that will not parse answers
+        # `MALFORMED_COLUMN` naming the `card`, the `column` and the `attempt` whose text
+        # is damaged, and **not** the `ILLEGAL_MOVE` below — that refusal's
+        # `declared`/`not_ok` pair is built out of the very report the board cannot read,
+        # so answering it would ship a verdict list the board made up. The consult covers
+        # the one row this gate reads, its card's latest attempt: an earlier attempt that
+        # parses does not rescue a damaged latest one, and an earlier damaged attempt does
+        # not refuse a move the gate never looked at. A refused gate move writes nothing
+        # of its own (docs/06-conventions): the card keeps its stage, and no `card.moved`
+        # row is written below this point.
         declared = declared_commands(card)
         reported = {
             str(item.get("cmd")): bool(item.get("ok"))
-            for item in json.loads(closed.verification_results)
+            for item in parse_attempt_column(
+                "verification_results",
+                closed.verification_results,
+                card_key=card.key,
+                attempt_id=closed.id,
+            )
             if item.get("cmd")
         }
         not_ok = [cmd for cmd in declared if reported.get(cmd) is not True]

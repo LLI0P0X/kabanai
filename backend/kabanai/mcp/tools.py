@@ -277,6 +277,12 @@ async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, obj
     `reported_items` — the same function the terminal calls, so the reviewer asking
     "did that attempt run what this card declares, and what did each command say?" reads
     the same report the producer read, as stored, with nothing repaired.
+
+    A card whose history holds a report this board cannot parse is refused **as a
+    whole**, at this door and at the terminal, by the scan `attempts.service.history`
+    runs before any `limit` cut: `MALFORMED_COLUMN`, `details.malformed` naming every
+    damaged attempt of the card the caller named (docs/06-conventions, KBN-60). No
+    entry arrives beside that refusal, and a small `limit` hides none of the damage.
     """
 
     try:
@@ -291,7 +297,11 @@ async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, obj
                         "outcome": row.outcome,
                         "failure_class": row.failure_class,
                         "summary": row.summary,
-                        "verification_results": reported_items(row.verification_results),
+                        "verification_results": reported_items(
+                            row.verification_results,
+                            card_key=card_key,
+                            attempt_id=row.id,
+                        ),
                     }
                     for row in await history(conn, card_ref=card_key, limit=limit)
                 ]

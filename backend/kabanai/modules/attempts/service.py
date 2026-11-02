@@ -54,7 +54,7 @@ from ..actors.service import (
     role_of,
     set_status,
 )
-from ..cards.columns import ScanColumns, parse_column
+from ..cards.columns import ScanColumns, parse_attempt_column, parse_column
 from ..cards.models import CardRow
 from ..cards.repo import links_of
 from ..cards.service import (
@@ -852,13 +852,36 @@ async def next_task(
 
 
 async def history(conn, *, card_ref: str, limit: int | None = None) -> list[AttemptRow]:
-    """Debrief history for archaeology (docs/06 `get_attempts`), newest first."""
+    """Debrief history for archaeology (docs/06 `get_attempts`), newest first.
+
+    Since KBN-60 this read is a **scan** in the docs/06 06-conventions sense: it
+    consults `verification_results` once per attempt row, so one attempt holding
+    text that will not parse refuses the **whole** history, and the guard runs
+    over **every** row of the named card **before** any `limit` cut — damage
+    outranks a cut, so `--limit 1` hides nothing and answers the same refusal an
+    uncut read answers. No partial history and no empty list stand in for rows
+    the board could not read. The cut therefore happens here rather than in SQL,
+    which is what that order costs; the set it reads is one card's attempts, and
+    the scan never reaches another card's rows.
+    """
 
     card = await find_card(conn, card_ref)
-    return await for_card(conn, card_id=card.id, limit=limit)
+    rows = list(await for_card(conn, card_id=card.id))
+    scan = ScanColumns()
+    for row in rows:
+        scan.parse_attempt(
+            "verification_results",
+            row.verification_results,
+            card_key=card.key,
+            attempt_id=row.id,
+        )
+    scan.refuse()
+    return rows if limit is None else rows[:limit]
 
 
-def reported_items(stored: str) -> list[dict[str, Any]]:
+def reported_items(
+    stored: str, *, card_key: str, attempt_id: str
+) -> list[dict[str, Any]]:
     """The verification report one attempt stored (docs/03 `attempts.verification_results`).
 
     One function turns the stored text into the stored items, and both doors call it
@@ -876,11 +899,21 @@ def reported_items(stored: str) -> list[dict[str, Any]]:
 
     Shape belongs to the write path: `complete` reads every item at both doors before
     the row closes (docs/06-conventions) and is the only writer of this column, so the
-    read asks nothing of the text beyond parsing it — no read-side guard, no cap, no
-    defaulting. The `review_queue` entry gate reads the column itself (docs/02-rules)
-    and is not this function's caller.
+    read asks nothing of the text beyond parsing it — no read-side shape check, no cap,
+    no defaulting. But the parse it runs is the guarded one (docs/06-conventions,
+    KBN-60): text that will not parse answers `MALFORMED_COLUMN` naming the `card`, the
+    `column` and the `attempt`, at either door, and never leaves the door holding a
+    `JSONDecodeError`. `history` above has already scanned these same rows for that
+    refusal before any cut, so a caller of this function normally reaches it on rows the
+    scan read clean; the names are passed in because a refusal has to be answerable
+    wherever it fires, not because a caller is expected to provoke it here. The
+    `review_queue` entry gate reads the column itself (docs/02-rules) and is not this
+    function's caller; since KBN-60 it reads it through the same guard, and the pair is
+    a copy of the same one fact.
     """
 
-    items: list[dict[str, Any]] = json.loads(stored)
+    items: list[dict[str, Any]] = parse_attempt_column(
+        "verification_results", stored, card_key=card_key, attempt_id=attempt_id
+    )
     return items
 

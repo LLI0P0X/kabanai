@@ -660,6 +660,11 @@ async def _attempt_history(conn, args: argparse.Namespace) -> object:
     # which one a client read it through (KBN-52). The report is a copy of the column:
     # an item with no `output_ref` answers no such key, and a stored verdict is not
     # re-judged to agree with the attempt's `outcome`.
+    #
+    # `history` is where the damage refusal lives, so it runs before this projection:
+    # one attempt of this card holding text that will not parse refuses the whole
+    # history with `MALFORMED_COLUMN` naming every damaged attempt, and the terminal
+    # prints that refusal instead of a traceback (docs/06-conventions, KBN-60).
     rows = await history(conn, card_ref=args.card, limit=args.limit)
     return [
         {
@@ -668,7 +673,11 @@ async def _attempt_history(conn, args: argparse.Namespace) -> object:
             "status": row.status,
             "outcome": row.outcome,
             "failure_class": row.failure_class,
-            "verification_results": reported_items(row.verification_results),
+            "verification_results": reported_items(
+                row.verification_results,
+                card_key=args.card,
+                attempt_id=row.id,
+            ),
         }
         for row in rows
     ]
