@@ -439,10 +439,19 @@ async def post_debrief(
     """docs/06 `post_debrief`: closes as failure and applies the docs/02 routing.
 
     The summary is measured against `limits.debrief_summary_tokens` before anything is
-    written; the card's destination comes from the routing table, not from the caller.
-    `pointers` is required because docs/06 lists it without a `?` — an agent that cannot
-    name a pointer yet passes `{}`. The bearer is the caller the service checks: an agent
-    may only debrief the attempt it produced.
+    written, and since 2026-11-02 (KBN-65) so is `pointers`: the service asks that
+    argument's **outer kind** and measures it as the cap subject `attempt.pointers`
+    before any part of the routing is written, so a report refused for its pointers
+    closes nothing and the same `attempt_id` files again. The card's destination comes
+    from the routing table, not from the caller. `pointers` is required **here** because
+    docs/06 lists it without a `?` — an agent that cannot name a pointer yet passes `{}`
+    — while the terminal's `--pointers-json` is optional; that divergence in
+    requiredness is recorded in docs/06 and belongs to KBN-54's family of door/terminal
+    parity, not to a card about one column's width and kind. This door types the
+    argument as `complete_attempt` types its two blobs, so a non-object never reaches
+    the service guard from here — it answers schema validation, with no structured
+    body. The bearer is the caller the service checks: an agent may only debrief the
+    attempt it produced.
     """
 
     try:

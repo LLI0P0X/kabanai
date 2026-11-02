@@ -383,6 +383,43 @@ def _broken_field(item: Any) -> str | None:
     return None
 
 
+def _require_object(column: str, reported: Any) -> None:
+    """The whole-value guard **both** write paths of a pointer column call (docs/06, KBN-63).
+
+    docs/03 types `attempts.pointers` and `attempts.usage` as JSON objects, so an
+    argument whose *outer kind* is not an object does not fit the grammar that argument
+    is declared with, and no reading of it may be stored as if it did. `complete` has
+    asked this since 2026-11-02 (KBN-63); `post_debrief` joined the same day (KBN-65),
+    and it joined by **calling this function** rather than by keeping a copy of the
+    sentence: one column with two kind tests is two rules that drift, and the same
+    non-object filed at the close and at a debrief must answer one identical body —
+    which is what the pins of KBN-65 hold.
+
+    Only the outer kind is asked, and the limit is the whole shape of the guard: the
+    inner keys docs/03 and docs/04 sketch for these columns are not a grammar this
+    build enforces (KBN-64 asks that and leaves it open), so `{}` and `{"branch": "b"}`
+    are both stored exactly as sent, and a `commits` holding a number is not this
+    build's refusal. `None` is not a refusal either — it says the verb was never handed
+    that argument, and the column keeps what it has, which docs/03 defaults to `{}`.
+
+    The answer is `MALFORMED_ARGUMENT` with `details` naming the `column` and the
+    `found` kind, in the words the read guard already uses (`kind_word`, one
+    vocabulary for one fact). It reads the ask and no board state, so the same value
+    answers the same body wherever it is met: neither door of this build can produce
+    the ask (each transport types the argument first — the transport case), and this
+    layer holds it anyway because `complete` and `post_debrief` are the paths anything
+    below the doors reaches those columns by.
+    """
+
+    if reported is not None and not isinstance(reported, dict):
+        raise reject(
+            MALFORMED_ARGUMENT,
+            f"the {column} an attempt reports is the JSON object docs/03 declares for "
+            f"that column; this one is {kind_word(reported)}",
+            details={"column": column, "found": kind_word(reported)},
+        )
+
+
 async def complete(
     conn,
     *,
@@ -475,29 +512,15 @@ async def complete(
                     details={"index": index, "item": item, "field": field},
                 )
     for column, reported in (("pointers", pointers), ("usage", usage)):
-        # docs/06-conventions, the service case named on 2026-11-02 (KBN-63): docs/03 types
-        # `attempts.pointers` and `attempts.usage` as JSON objects, so an argument whose
-        # *outer kind* is not an object does not fit the grammar that argument is declared
-        # with, and no reading of it may be stored as if it did. The ask stops at the outer
-        # kind on purpose — the inner keys docs/03 and docs/04 sketch are not a grammar this
-        # build enforces (KBN-64 asks that question), so `{}` and `{"branch": "b"}` are both
-        # stored exactly as sent, and a `commits` holding a number is not this build's
-        # refusal. Placed beside the item-shape guard above for the same reasons: it reads
-        # the ask and no board state, it runs before the row closes and before any part of
-        # the report is stored, and one body answers at either end of the wire. Neither door
-        # of this build can produce this ask, because each transport types the argument
-        # before the service sees it (the transport case, docs/06); the check belongs here
-        # anyway because `complete` is the one write path both doors share and the only path
-        # anything below the doors reaches these two columns by, so no caller of this
-        # function can put a list or a word into either column. `kind_word` is imported for
-        # this refusal alone: one vocabulary for the kinds, shared with the read guard.
-        if reported is not None and not isinstance(reported, dict):
-            raise reject(
-                MALFORMED_ARGUMENT,
-                f"the {column} of a completion report is the JSON object docs/03 declares "
-                f"for that column; this one is {kind_word(reported)}",
-                details={"column": column, "found": kind_word(reported)},
-            )
+        # docs/06-conventions, the service case named on 2026-11-02 (KBN-63): the guard
+        # is `_require_object` above, and since KBN-65 it is the one both write paths of
+        # these columns call — `post_debrief` asks the same thing of the same column, so
+        # the same value at the close and at a debrief answers one body and neither verb
+        # owns a private half of the rule. Placed beside the item-shape guard above for
+        # the same reasons: it reads the ask and no board state, it runs before the row
+        # closes and before any part of the report is stored, and one body answers at
+        # either end of the wire.
+        _require_object(column, reported)
     if outcome == "success":
         # docs/06 `INCOMPLETE_VERIFICATION`: a success report must name every
         # verification command this card declares. Placed after the idempotent
@@ -572,6 +595,18 @@ async def post_debrief(
     additional effect (infra-fix card, `blocked_by`, `needs_human`) — then the
     attempt budget, which raises `min_level` on exhaustion.
 
+    The `pointers` this report writes into `attempts.pointers` is asked the two things
+    the close already asks of that column — its **outer kind**, and its **width**
+    against the existing cap subject `attempt.pointers` (docs/06 `post_debrief`,
+    06-conventions and docs/09, 2026-11-02 KBN-65) — and both asks sit below, before
+    this transaction writes any part of the routing. That placement is the point of
+    the card: one transaction holds the report and the routing, so a report refused
+    for its pointers writes no attempt close, no `attempt.debriefed` row, no stage
+    move, no `infra-fix` card, no `blocked_by` link, no flag and no budget bump, and
+    the attempt stays `leased` with its lease still live. Nothing is truncated, and
+    the same `attempt_id` files the debrief again with a `pointers` that fits, which
+    is when the routing lands.
+
     The card move is attributed to whoever produced the attempt, because that
     actor owns the lease the routing releases; the posting actor may be another
     human re-debriefing an old row. An agent is not that exception (docs/06 amendment):
@@ -606,6 +641,18 @@ async def post_debrief(
             )
     settings = await resolve(conn, card.project_id)
     require_tokens("attempt.summary", summary, settings.limits.debrief_summary_tokens)
+    # The `summary` cap above is untouched by this card; what joins it is the pair of
+    # asks the close already holds for `attempts.pointers` (docs/06 `post_debrief`,
+    # 06-conventions, docs/09 — 2026-11-02 KBN-65). Same column, so the same rules and
+    # the same names: `_require_object` is the very function `complete` calls, and the
+    # width is the existing `limits.card_payload_tokens` under the existing subject
+    # `attempt.pointers` — no new setting key, and no second subject name for one
+    # column, which is how two writes of it would drift. Both asks run **here**, before
+    # `close_attempt` and before every routing side effect below, because the report and
+    # the routing are one transaction: a report refused for its pointers survives as
+    # nothing at all, and the attempt keeps its live lease so the same `attempt_id` can
+    # file again. Nothing is ever truncated.
+    _require_object("pointers", pointers)
     fields: dict[str, Any] = {
         "outcome": "failure",
         "failure_class": failure_class,
@@ -614,7 +661,11 @@ async def post_debrief(
     if suggestion is not None:
         fields["suggestion"] = suggestion
     if pointers is not None:
-        fields["pointers"] = json.dumps(pointers, ensure_ascii=False)
+        # Measured on the JSON text the column would hold, the same form and the same
+        # measure the sibling subjects in `complete` are measured on.
+        blob = json.dumps(pointers, ensure_ascii=False)
+        require_tokens("attempt.pointers", blob, settings.limits.card_payload_tokens)
+        fields["pointers"] = blob
     await close_attempt(conn, attempt_id=attempt.id, status="failed", fields=fields)
     await publish(
         conn,
