@@ -75,10 +75,10 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   collides with state already recorded — duplicate name, self-referencing
   branch base, a link that would duplicate or strand), `MALFORMED_ARGUMENT` (a
   value the caller typed does not fit the grammar that argument is declared
-  with), `MALFORMED_COLUMN` (the JSON text a stored column already holds does
-  not parse into the shape docs/03 declares for it — the paragraph below, which
-  also states whose columns the set reaches and what a refusal must name for
-  each),
+  with), `MALFORMED_COLUMN` (a stored column does not hold the JSON shape
+  docs/03 declares for it — text that will not parse, or text that parses into
+  the wrong kind — the paragraph below, which also states whose columns the set
+  reaches and what a refusal must name for each),
   `INCOMPLETE_VERIFICATION` (an
   `outcome=success` report that leaves a command this card declares out of it —
   the paragraph below) and `BUSY` (the store
@@ -171,8 +171,25 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   commits no row, so no card column, no attempt, no event and no `updated_at`
   bump carries it.
   `MALFORMED_COLUMN` names the
-  stored side of the same fact: the text a column of a row already holds does
-  not parse into the shape docs/03 declares for that column. Every ask this
+  stored side of the same fact: a column of a row does not hold the JSON shape
+  docs/03 declares for it — **text that will not parse, or text that parses into
+  the wrong kind**. One fact and one code: docs/03 declares a `cards.flags`
+  object and a `cards.labels` array of strings, so a column holding another kind
+  is as unreadable to the asks below as text that will not parse, and that second
+  half joined this set on 2026-11-02 (KBN-56) instead of becoming a second code.
+  Where a tool row of this section says "text that does not parse" it names this
+  set, whose reach now includes kind; the rows keep their shorthand, because this
+  paragraph is the one place the set is described. Which columns carry a declared
+  kind is the narrow half this settles: the two card columns read through the one
+  parse below have theirs declared once, beside that parse, so no service,
+  transport or repo holds a kind test of its own. Of the four *list* columns, the
+  three the payload renders already refused this code when an object was stored
+  where an array belongs (KBN-46's read guard, untouched here), and all four stay
+  refused at the write by `MALFORMED_ARGUMENT` (KBN-46 again, also untouched);
+  `labels` is the one of the four this parse reads, so it gains the kind docs/03
+  already declares for it and nothing else. And no `attempts` column joins that
+  declaration, which is why a wrong-kind `verification_results` is recorded open
+  below rather than answered here. Every ask this
   section named until 2026-11-02 read a column of a **card** row, and the
   widening below says which asks read a column of an **attempt** row instead —
   a widening of the set, not a new code and not a rewrite of the card-column
@@ -280,8 +297,17 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   list and no `NO_TASK` either: each is a claim about the board, and a scan that
   read none of its rows cannot make either claim. A column that parses cleanly
   into the wrong JSON kind — `flags` holding `[]` where docs/03 declares an
-  object — stays outside the set: that is a shape question, owned by KBN-56, not
-  a parse failure. A single-card ask keeps the `details` it always had, the
+  object, `labels` holding `{}` where it declares an array of strings, a
+  `labels` array holding a number — has been inside the set since 2026-11-02
+  (KBN-56), under the trigger at the head of this passage: one code, and the
+  same `details` either half. The refusal now says which half it found. A
+  consult keeps its two sentences apart — the sentence about text that will not
+  parse, and a sentence naming the kind it did find (`an array`, `an object`, `a
+  string`, `a number`, `a boolean`, `null`, `an array holding a number`) — and a
+  scan keeps one sentence
+  that names both halves at once, because its `details` already
+  carry every damaged row its read touched, and no per-row kind was ever asked
+  for. A single-card ask keeps the `details` it always had, the
   `card` and the `column` (a column of an **attempt** row adds one name to that
   pair, and the passage below settles which asks answer it and what the third
   name is). Which column of which card to re-type is the
@@ -356,7 +382,14 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   one is its own card; no settings key joined the widening, because reading a
   stored column is not a tunable thing; and a `verification_results` that parses
   cleanly into the wrong JSON kind — an object where docs/03 declares an array —
-  stays outside the set with the sentence above, owned by KBN-56.
+  is **still open** on 2026-11-02, the very day the set grew to hold the wrong
+  kind of a **card** column. The declared kinds belong to the card-column parse,
+  and no `attempts` column joins that declaration, so this build refuses nothing
+  over a wrong-kind report and changes nothing about the answers it already
+  gives: the history hands the object back as the object it read, and the
+  `review_queue` gate reads it as the empty report it iterates to. That is a
+  verdict computed from a shape the board cannot vouch for, which is why it is
+  recorded here as a question and not settled by a card nobody asked for.
   A refused
   consult writes nothing of its own: the
   flag ask leaves the row's flags as they were, publishes no `card.flagged` row
