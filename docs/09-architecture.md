@@ -96,7 +96,7 @@ against the closed model.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `limits.card_payload_tokens` | 1200 | one cap, three subjects, named as the `BUDGET` refusal names them: `card.payload` — the *rendered* card text, measured at create and at update as the card would read afterwards (so an edit never lands a card too wide to read back) and again on read; `card.comment` — one comment, which is why a long review verdict is split into two comments and never cut; `attempt.verification_results` — the whole verification blob an attempt reports. No subject is ever truncated; Enforcement points below splits the payload cap into its write and read sides |
+| `limits.card_payload_tokens` | 1200 | one cap, three subjects, named as the `BUDGET` refusal names them: `card.payload` — the *rendered* card text, measured at create, at update, and at the **first** branch write for a card (the `BRANCH:` line `link_branch` puts in that render, 06) as the card would read afterwards — so no edit and no link ever lands a card too wide to read back — and again on read; `card.comment` — one comment, which is why a long review verdict is split into two comments and never cut; `attempt.verification_results` — the whole verification blob an attempt reports. No subject is ever truncated; Enforcement points below splits the payload cap into its write and read sides |
 | `limits.debrief_summary_tokens` | 500 | debrief `summary` cap |
 | `limits.debriefs_in_payload` | 3 | how many past attempts inline |
 | `limits.description_words` | 400 | card description cap |
