@@ -730,11 +730,38 @@ async def write_primary_branch(
     path: cross-module reads are fine, cross-module writes are not). docs/07 makes the
     first link the primary one, so a card that already carries a pointer keeps it: a
     second, stacked link is a ledger fact, not a re-pointing of the card.
+
+    The first link writes the `BRANCH:` line `_payload_lines` renders (docs/04), so it
+    changes the card exactly as an edit does and the write-side payload cap measures it
+    the same way (docs/09 limits + enforcement, KBN-62): the card as it would read
+    afterwards, against `limits.card_payload_tokens`. A first link that would cross the
+    cap answers the same `BUDGET` body an over-cap edit answers, naming `measured` and
+    `cap`, and is refused **before** `write_fields`: nothing is truncated and no branch
+    name is clamped, and the caller's route back is a shrinking `card update`, which
+    always lands. A card that already carries a pointer returns above this render — a
+    stacked link changes no line, so measuring it could only refuse a write that lands
+    no payload line; that first-link-wins guard staying ahead of the cap is also what
+    keeps a refused pointer from ever being the difference between a card that closes
+    and one that does not. The ledger row this write follows was inserted in the
+    caller's one transaction (gitops.service.link), so a refusal here rolls it back
+    too: the ledger row and the pointer are one transaction, or neither (docs/06
+    `link_branch`).
     """
 
     card = await find_card(conn, card_ref)
     if card.branch is not None:
         return
+    settings = await resolve(conn, card.project_id)
+    require_tokens(
+        "card.payload",
+        _payload_text(
+            {**card.model_dump(mode="json"), "branch": branch},
+            key=card.key,
+            blockers=await blocker_keys(conn, card_id=card.id),
+            debriefs=await debriefs(conn, card_ref=card.id),
+        ),
+        settings.limits.card_payload_tokens,
+    )
     await write_fields(conn, card.id, {"branch": branch})
 
 
