@@ -672,3 +672,82 @@ def test_a_second_link_onto_a_pointer_card_measures_nothing_and_re_points_nothin
     at_terminal_rows = _ledger(call, key)
     assert sorted(row["branch"] for row in at_terminal_rows) == sorted([first, second])
     _same_ledger(at_terminal_rows, _door_ledger(human, key))
+
+
+def test_an_over_cap_pointer_card_still_takes_a_stacked_link_at_both_doors(played, call) -> None:
+    """The first-link guard sits **ahead of** the measure, and this pin holds that order.
+
+    The card takes its pointer under the cap, then its prose is planted over the
+    cap as stored bytes — the state no verb can land any more, and the state the
+    pointer write *should* be refused for. A stacked second link onto that card
+    lands no rendered line, so the cap has nothing to measure: a stacked link must
+    land at each door, the compact row and the exact view must still name the **first**
+    branch, and the payload ask must refuse with **the same numbers it refused with
+    before**. Those numbers are the only read of the render that survives the cap,
+    and they are what proves the claim: a stacked link that changed what the cap
+    measures would move them, and a measure asked *ahead of* the guard would refuse
+    a write that lands no line — which strands a card whose pointer can never be
+    re-pointed, and a card no ledger row can reach cannot be closed.
+
+    `test_a_second_link_onto_a_pointer_card_measures_nothing_and_re_points_nothing`
+    builds its card **under** the cap, so it cannot tell the two orders apart: with
+    `require_tokens` moved above the guard, that card's second link still lands.
+    Over the cap it does not. This is the sentence in `write_primary_branch`'s
+    docstring and in docs/06's `link_branch` row turned into a pin.
+    """
+
+    human = str(played["tokens"][_PROJECT])
+    key = _card(call, "an over-cap card that still takes a stacked branch", "short prose")
+    first = f"kaban/{key}-pointer-under-the-cap"
+    code, _body, err = call(["branch", "link", key, first, "--actor", "llipox"])
+    assert code == 0, f"the first link, asked under the cap, was refused: {err}"
+    assert _compact(call, key)["branch"] == first, "the first link left no pointer"
+
+    _plant(key, _prose(_words() + 300))
+    over_before = _terminal_error(call(["card", "show", key, "--payload"])[2])
+    assert over_before["code"] == "BUDGET", (
+        f"the planted state did not put this card's payload view over the cap: {over_before}"
+    )
+    assert over_before["details"]["cap"] == _cap(), over_before
+    assert over_before["details"]["measured"] > _cap(), over_before
+
+    # One stacked link per door, over the same over-cap card. Two *names* because
+    # the board refuses a duplicate link with `CONFLICT`: asking the same branch
+    # twice would test the duplicate guard, not the cap, at the second door.
+    at_terminal_stacked = f"kaban/{key}-stacked-at-the-terminal"
+    code, body, err = call(
+        ["branch", "link", key, at_terminal_stacked, "--base", first, "--actor", "llipox"]
+    )
+    assert code == 0, f"a stacked link was refused by a measure the guard should ask after: {err}"
+    assert body == {"branch": at_terminal_stacked, "base": first, "status": "open"}, body
+    at_door_stacked = f"kaban/{key}-stacked-at-the-door"
+    at_door_body = _door_ok(
+        _call(human, "link_branch", {"card_key": key, "branch": at_door_stacked, "base": first})
+    )
+    assert at_door_body == {"branch": at_door_stacked, "base": first, "status": "open"}, (
+        f"the door refused a stacked link the cap should not touch, or answered it wrongly: "
+        f"{at_door_body}"
+    )
+
+    # The pointer is still the first branch, at both doors: a stacked link is a
+    # ledger fact and never a re-pointing, whatever the card's payload is.
+    assert _compact(call, key)["branch"] == first, "a stacked link re-pointed the card"
+    exact = _door_ok(_call(human, "get_card_raw", {"card_key": key}))
+    assert exact["branch"] == first, f"the door's pointer moved: {exact}"
+
+    # Same payload fact, same refusal, same numbers: a stacked link writes no
+    # rendered line, so the cap measures exactly what it measured before.
+    over_after = _terminal_error(call(["card", "show", key, "--payload"])[2])
+    assert over_after == over_before, (
+        f"a stacked link changed what the payload cap measures:\n{over_before}\n{over_after}"
+    )
+    at_door_refusal = _door_error(_call(human, "get_card", {"card_key": key}))
+    assert at_door_refusal == over_after, (
+        f"the payload ask refused the two doors differently:\n{over_after}\n{at_door_refusal}"
+    )
+
+    at_terminal_rows = _ledger(call, key)
+    assert sorted(row["branch"] for row in at_terminal_rows) == sorted(
+        [first, at_terminal_stacked, at_door_stacked]
+    ), f"the stacked links did not land in the terminal's ledger: {at_terminal_rows}"
+    _same_ledger(at_terminal_rows, _door_ledger(human, key))
