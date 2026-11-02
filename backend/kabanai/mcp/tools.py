@@ -29,7 +29,14 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from ..core.db import readonly, transaction
 from ..core.errors import NOT_IMPLEMENTED, UNKNOWN_PROJECT, Rejected, refusal, reject
 from ..modules.actors.service import authenticate, present
-from ..modules.attempts.service import claim, complete, find_attempt, history, reported_items
+from ..modules.attempts.service import (
+    claim,
+    complete,
+    find_attempt,
+    history,
+    reported_items,
+    reported_object,
+)
 from ..modules.attempts.service import heartbeat as touch_lease
 from ..modules.attempts.service import next_task as pick_next
 from ..modules.attempts.service import post_debrief as file_debrief
@@ -278,11 +285,21 @@ async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, obj
     "did that attempt run what this card declares, and what did each command say?" reads
     the same report the producer read, as stored, with nothing repaired.
 
-    A card whose history holds a report this board cannot parse is refused **as a
-    whole**, at this door and at the terminal, by the scan `attempts.service.history`
-    runs before any `limit` cut: `MALFORMED_COLUMN`, `details.malformed` naming every
-    damaged attempt of the card the caller named (docs/06-conventions, KBN-60). No
-    entry arrives beside that refusal, and a small `limit` hides none of the damage.
+    Since 2026-11-02 (KBN-63) every entry answers `pointers` and `usage` as well, keyed
+    as docs/03 keys those columns and parsed by `reported_object`, the sibling of
+    `reported_items`: where is that attempt's branch, its transcript, and what did the run
+    cost? The parse is shared and the projection is not, so this door keeps the `summary`
+    the terminal does not answer (KBN-54) and neither door repairs what it copied — an
+    attempt that reported neither object answers the `{}` docs/03 declares as that
+    column's default, and an object that named two of docs/04's keys answers exactly
+    those two, in stored order.
+
+    A card whose history holds text this board cannot parse is refused **as a whole**, at
+    this door and at the terminal, by the scan `attempts.service.history` runs before any
+    `limit` cut: `MALFORMED_COLUMN`, `details.malformed` naming every damaged attempt of
+    the card the caller named (docs/06-conventions, KBN-60, its radius widened to the
+    three columns this read hands over by KBN-63). No entry arrives beside that refusal,
+    and a small `limit` hides none of the damage.
     """
 
     try:
@@ -299,6 +316,18 @@ async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, obj
                         "summary": row.summary,
                         "verification_results": reported_items(
                             row.verification_results,
+                            card_key=card_key,
+                            attempt_id=row.id,
+                        ),
+                        "pointers": reported_object(
+                            "pointers",
+                            row.pointers,
+                            card_key=card_key,
+                            attempt_id=row.id,
+                        ),
+                        "usage": reported_object(
+                            "usage",
+                            row.usage,
                             card_key=card_key,
                             attempt_id=row.id,
                         ),
@@ -358,6 +387,7 @@ async def complete_attempt(
     outcome: str,
     verification_results: list[dict] | None = None,
     pointers: dict | None = None,
+    usage: dict | None = None,
 ) -> dict[str, object]:
     """docs/06 `complete_attempt`: closes the row's life as `completed`.
 
@@ -369,6 +399,17 @@ async def complete_attempt(
     the service before the row closes (docs/06), so the attempt stays live and
     the same call can be re-sent with the full report; the demand that each
     declared command *passed* stays gated where `cards.service.move` asks.
+
+    `pointers` and `usage` are this door's since 2026-11-02 (KBN-63) — the terminal
+    already had `--pointers-json` and `--usage-json`, and this tool took `pointers` but
+    silently **dropped** `usage`, so the same report meant two things depending on which
+    door filed it. Both arguments are handed to the same service call the terminal makes,
+    which is where their rules live: each must be an object (outer kind only,
+    `MALFORMED_ARGUMENT`) and each is measured against `limits.card_payload_tokens` as
+    its own subject (`BUDGET`, nothing truncated), both refused before the row closes and
+    before any part of the report is stored, so the attempt stays leased and the same
+    `attempt_id` closes with a report that fits (docs/06 `complete_attempt`). This handler
+    holds no check of its own beyond the typed argument the SDK enforces for it.
     """
 
     try:
@@ -381,6 +422,7 @@ async def complete_attempt(
                 outcome=outcome,
                 verification_results=verification_results,
                 pointers=pointers,
+                usage=usage,
             )
             return {"attempt": row.id, "status": row.status, "outcome": row.outcome}
     except Rejected as exc:

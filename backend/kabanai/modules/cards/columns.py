@@ -71,13 +71,21 @@ from typing import Any
 from ...core.errors import MALFORMED_COLUMN, reject
 
 
-def _kind_word(value: Any) -> str:
+def kind_word(value: Any) -> str:
     """The JSON kind a value actually has, in the words a refusal names it with.
 
     `bool` is tested before the numbers on purpose: in Python it is a subclass
     of `int`, while to a caller who stored `true` in a column it is a boolean
     and nothing else, and a refusal calling it a number would send them to the
     wrong hole in the row.
+
+    Public since 2026-11-02 (KBN-63), and public for one reason: the words a
+    **write** refusal needs are the words a read refusal already had. The
+    `complete_attempt` guard names the kind an argument arrived as
+    (`MALFORMED_ARGUMENT`, docs/06 06-conventions' fourth service case), and a
+    second spelling of *an array* / *a number* / *null* somewhere else is a
+    second vocabulary for one fact. This module still imports `core.errors` and
+    nothing else, and the write side imports the word rather than the refusal.
     """
 
     if value is None:
@@ -96,7 +104,7 @@ def _kind_word(value: Any) -> str:
 def _holds_object(value: Any) -> str | None:
     """`None` for the object docs/03 declares for `flags`; else the kind found."""
 
-    return None if isinstance(value, dict) else _kind_word(value)
+    return None if isinstance(value, dict) else kind_word(value)
 
 
 def _holds_string_array(value: Any) -> str | None:
@@ -108,10 +116,10 @@ def _holds_string_array(value: Any) -> str | None:
     """
 
     if not isinstance(value, list):
-        return _kind_word(value)
+        return kind_word(value)
     for item in value:
         if not isinstance(item, str):
-            return f"an array holding {_kind_word(item)}"
+            return f"an array holding {kind_word(item)}"
     return None
 
 

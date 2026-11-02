@@ -54,7 +54,7 @@ from ..actors.service import (
     role_of,
     set_status,
 )
-from ..cards.columns import ScanColumns, parse_attempt_column, parse_column
+from ..cards.columns import ScanColumns, kind_word, parse_attempt_column, parse_column
 from ..cards.models import CardRow
 from ..cards.repo import links_of
 from ..cards.service import (
@@ -414,6 +414,17 @@ async def complete(
     `review_queue` door (docs/02), the backstop for whatever a close let
     through. A `failure` or `partial` outcome is never asked at all, so an agent
     in trouble can still close honestly and route a debrief.
+
+    The report's two pointer objects are guarded at this same layer since
+    2026-11-02 (KBN-63), and both refusals land before the row closes: each of
+    `pointers` and `usage` must be the JSON object docs/03 declares for its column
+    (`MALFORMED_ARGUMENT`, the **outer kind only** — the inner keys are not a grammar
+    this build enforces), and each is measured as its own subject of
+    `limits.card_payload_tokens` (`BUDGET`, nothing truncated). Neither stores a part
+    of what it refused, so the attempt stays leased and the same `attempt_id` closes
+    with a report that fits. docs/06 `complete_attempt` states both rules, names the
+    subject each refusal prints, and says where each transport's own typed argument
+    answers before this code is reached.
     """
 
     attempt = await find_attempt(conn, attempt_ref)
@@ -463,6 +474,30 @@ async def complete(
                     f"a boolean ok and a non-empty output_ref; item {index} fails on {field}",
                     details={"index": index, "item": item, "field": field},
                 )
+    for column, reported in (("pointers", pointers), ("usage", usage)):
+        # docs/06-conventions, the service case named on 2026-11-02 (KBN-63): docs/03 types
+        # `attempts.pointers` and `attempts.usage` as JSON objects, so an argument whose
+        # *outer kind* is not an object does not fit the grammar that argument is declared
+        # with, and no reading of it may be stored as if it did. The ask stops at the outer
+        # kind on purpose — the inner keys docs/03 and docs/04 sketch are not a grammar this
+        # build enforces (KBN-64 asks that question), so `{}` and `{"branch": "b"}` are both
+        # stored exactly as sent, and a `commits` holding a number is not this build's
+        # refusal. Placed beside the item-shape guard above for the same reasons: it reads
+        # the ask and no board state, it runs before the row closes and before any part of
+        # the report is stored, and one body answers at either end of the wire. Neither door
+        # of this build can produce this ask, because each transport types the argument
+        # before the service sees it (the transport case, docs/06); the check belongs here
+        # anyway because `complete` is the one write path both doors share and the only path
+        # anything below the doors reaches these two columns by, so no caller of this
+        # function can put a list or a word into either column. `kind_word` is imported for
+        # this refusal alone: one vocabulary for the kinds, shared with the read guard.
+        if reported is not None and not isinstance(reported, dict):
+            raise reject(
+                MALFORMED_ARGUMENT,
+                f"the {column} of a completion report is the JSON object docs/03 declares "
+                f"for that column; this one is {kind_word(reported)}",
+                details={"column": column, "found": kind_word(reported)},
+            )
     if outcome == "success":
         # docs/06 `INCOMPLETE_VERIFICATION`: a success report must name every
         # verification command this card declares. Placed after the idempotent
@@ -491,9 +526,23 @@ async def complete(
         require_tokens("attempt.verification_results", blob, settings.limits.card_payload_tokens)
         fields["verification_results"] = blob
     if pointers is not None:
-        fields["pointers"] = json.dumps(pointers, ensure_ascii=False)
+        # docs/09 `limits.card_payload_tokens` is one cap with several subjects, and since
+        # 2026-11-02 (KBN-63) `attempt.pointers` and `attempt.usage` are two more of those
+        # subjects rather than new settings: no new key, because a wide report is the same
+        # fact whichever column carries it. Measured on the text the column would hold —
+        # the same form, and the same measure, as the sibling subject above — and refused
+        # with `BUDGET` naming subject, unit, cap and measured, before `close_attempt`, so
+        # nothing of the refused report is stored and the attempt stays live: the actor
+        # files a narrower report under the same `attempt_id`. Nothing is ever truncated.
+        # The kind guard above already holds these two values, so `json.dumps` cannot be
+        # handed something this function did not already accept.
+        blob = json.dumps(pointers, ensure_ascii=False)
+        require_tokens("attempt.pointers", blob, settings.limits.card_payload_tokens)
+        fields["pointers"] = blob
     if usage is not None:
-        fields["usage"] = json.dumps(usage, ensure_ascii=False)
+        blob = json.dumps(usage, ensure_ascii=False)
+        require_tokens("attempt.usage", blob, settings.limits.card_payload_tokens)
+        fields["usage"] = blob
     await close_attempt(conn, attempt_id=attempt.id, status="completed", fields=fields)
     await publish(
         conn,
@@ -863,18 +912,35 @@ async def history(conn, *, card_ref: str, limit: int | None = None) -> list[Atte
     the board could not read. The cut therefore happens here rather than in SQL,
     which is what that order costs; the set it reads is one card's attempts, and
     the scan never reaches another card's rows.
+
+    On 2026-11-02 (KBN-63) the scan's **radius** widened and its membership did
+    not: this read now consults **three** attempt columns per row —
+    `verification_results`, `pointers` and `usage` — because the history carries
+    the latter two out to the caller (docs/06 `get_attempts`), and a read that
+    hands over a blob has to be able to read it. One scan, one refusal, one
+    pair-list: damage in any of the three columns of any attempt of this card
+    answers the same `MALFORMED_COLUMN` naming `card`, `column` and `attempt`,
+    and no second guard, second code or partial history was added for the two
+    new columns. Wrong *kind* stays as open as it was for the report column: no
+    `attempts` column is declared in `cards.columns.COLUMN_SHAPES`, so this scan
+    collects the parse half only.
     """
 
     card = await find_card(conn, card_ref)
     rows = list(await for_card(conn, card_id=card.id))
     scan = ScanColumns()
     for row in rows:
-        scan.parse_attempt(
-            "verification_results",
-            row.verification_results,
-            card_key=card.key,
-            attempt_id=row.id,
-        )
+        for column, stored in (
+            ("verification_results", row.verification_results),
+            ("pointers", row.pointers),
+            ("usage", row.usage),
+        ):
+            scan.parse_attempt(
+                column,
+                stored,
+                card_key=card.key,
+                attempt_id=row.id,
+            )
     scan.refuse()
     return rows if limit is None else rows[:limit]
 
@@ -916,4 +982,41 @@ def reported_items(
         "verification_results", stored, card_key=card_key, attempt_id=attempt_id
     )
     return items
+
+
+def reported_object(
+    column: str, stored: str, *, card_key: str, attempt_id: str
+) -> Any:
+    """One of the two pointer objects an attempt reported (docs/03 `attempts.pointers`,
+    `attempts.usage`), added 2026-11-02 (KBN-63) as the sibling of `reported_items`.
+
+    Added the same way, for the same reason, at the same place: both doors call this one
+    function, so **the parse is shared and the projections are not** and one attempt cannot
+    mean two things depending on which door a client read it through (docs/06
+    `get_attempts`). Neither transport holds a parse of its own, and neither holds a
+    default.
+
+    The read is a **copy**, exactly as its sibling's. An object answers the keys it was
+    stored with, in stored order: nothing is added to complete the key set docs/04 sketches
+    for these columns, and nothing is dropped from it. An attempt that reported neither
+    reads back the `{}` docs/03 declares as each column's default — the model stores both
+    columns `NOT NULL` with that default — never `""` and never `null`, because an empty
+    string would be text the next read cannot parse and a null would be a fact nobody
+    reported. The inner keys are asked nothing here, because they are asked nothing at the
+    write either: docs/06 says the door asks the **outer kind** and no more, and whether
+    those keys are a grammar at all is KBN-64's open question.
+
+    `Any` rather than `dict` on purpose: no `attempts` column carries a declared kind in
+    `cards.columns.COLUMN_SHAPES`, so a wrong-*kind* blob planted below both doors is the
+    open question docs/06 records (KBN-56, KBN-60), not something this read re-types into
+    an answer the next card may design differently. Text that will not parse is refused by
+    name — `MALFORMED_COLUMN` carrying `card`, `column` and `attempt` — through the guarded
+    parse, and `history` above has scanned all three columns of every row it returned
+    before any cut, so a door normally reaches this on rows the scan read clean. The names
+    are passed because a refusal must be answerable wherever it fires.
+    """
+
+    return parse_attempt_column(
+        column, stored, card_key=card_key, attempt_id=attempt_id
+    )
 

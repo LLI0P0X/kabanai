@@ -45,6 +45,7 @@ from .modules.attempts.service import (
     next_task,
     post_debrief,
     reported_items,
+    reported_object,
 )
 from .modules.attempts.service import release as release_lease
 from .modules.cards.service import (
@@ -656,15 +657,22 @@ async def _attempt_current(conn, args: argparse.Namespace) -> object:
 
 async def _attempt_history(conn, args: argparse.Namespace) -> object:
     # docs/06 `get_attempts`: the terminal's rows are the door's rows. `reported_items`
-    # is the one parse both doors run, so an attempt cannot mean two things depending on
-    # which one a client read it through (KBN-52). The report is a copy of the column:
-    # an item with no `output_ref` answers no such key, and a stored verdict is not
-    # re-judged to agree with the attempt's `outcome`.
+    # and `reported_object` are the parses both doors run, so an attempt cannot mean two
+    # things depending on which one a client read it through (KBN-52, and KBN-63 for
+    # `pointers` and `usage`). Each value is a copy of its column: an item with no
+    # `output_ref` answers no such key, a reported verdict is not re-judged to agree with
+    # the attempt's `outcome`, and an object answers the keys it was stored with — an
+    # attempt that reported neither pointer object answers the `{}` docs/03 declares as
+    # that column's default, never `""` and never `null`.
+    #
+    # The terminal's field set is its own and stays its own (KBN-54): this projection
+    # carries no debrief `summary`, which only the MCP door answers.
     #
     # `history` is where the damage refusal lives, so it runs before this projection:
-    # one attempt of this card holding text that will not parse refuses the whole
-    # history with `MALFORMED_COLUMN` naming every damaged attempt, and the terminal
-    # prints that refusal instead of a traceback (docs/06-conventions, KBN-60).
+    # one attempt of this card holding text that will not parse in any of the three
+    # columns this read hands over refuses the whole history with `MALFORMED_COLUMN`
+    # naming every damaged attempt, and the terminal prints that refusal instead of a
+    # traceback (docs/06-conventions, KBN-60, widened to three columns by KBN-63).
     rows = await history(conn, card_ref=args.card, limit=args.limit)
     return [
         {
@@ -675,6 +683,18 @@ async def _attempt_history(conn, args: argparse.Namespace) -> object:
             "failure_class": row.failure_class,
             "verification_results": reported_items(
                 row.verification_results,
+                card_key=args.card,
+                attempt_id=row.id,
+            ),
+            "pointers": reported_object(
+                "pointers",
+                row.pointers,
+                card_key=args.card,
+                attempt_id=row.id,
+            ),
+            "usage": reported_object(
+                "usage",
+                row.usage,
                 card_key=args.card,
                 attempt_id=row.id,
             ),
