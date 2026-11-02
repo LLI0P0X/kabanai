@@ -41,6 +41,15 @@ What this file pins:
   produce that state), the compact `card show` and `get_card_raw` still answer
   while `card show --payload` and `get_card` refuse with the **same numbers**
   at both doors;
+* **the guard sits ahead of the measure, and a pin holds that order** — a card
+  that already carries a pointer and whose payload view answers `BUDGET` (the
+  same planted state) still takes a **stacked** link at both doors: the first
+  pointer stays the pointer, the payload ask refuses with the *same numbers it
+  refused with before*, and the ledger gains the row. Under the cap the other
+  stacked pin cannot tell the two orders apart; over it, a
+  `require_tokens` asked ahead of the first-link-wins guard refuses a write that
+  lands no rendered line and strands a card whose pointer can never move — and
+  a card no ledger row reaches is a card the `done` gate cannot close;
 * **the green direction** — a normal card takes its first link at either door,
   `BRANCH:` renders in the payload view at both doors, both doors answer one
   ledger, a stacked second link measures nothing and re-points nothing, and the
