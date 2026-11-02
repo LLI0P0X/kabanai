@@ -3,10 +3,13 @@
 docs/06 06-conventions makes `MALFORMED_COLUMN` the answer of every ask that
 **consults** a column of a card row whose stored text does not parse into the
 shape docs/03 declares for it: the reads (KBN-46), the two writes that consult
-one card's column before deciding (KBN-49), and since 2026-11-01 the two
-**scans** that consult one column once per row over a set of rows — the queue
-through `cards.service.pickable`, and a filtered `list_cards` / `card list`
-(KBN-50). One parse, one code, so the same damaged row cannot mean two different
+one card's column before deciding (KBN-49), and since 2026-11-01 the **scans**
+that consult one column once per row over a set of rows — the queue through
+`cards.service.pickable`, and a filtered `list_cards` / `card list` (KBN-50);
+widened on 2026-11-02 (KBN-59) to a third scan, the `infra-fix` lookup the
+`post_debrief` `env` routing runs over `attempts.service`, which **propagates**
+the refusal to the verb that made the lookup instead of swallowing it at the
+routing. One parse, one code, so the same damaged row cannot mean two different
 things depending on which ask happened to reach it.
 
 It lives in a module of its own rather than in `service.py` because

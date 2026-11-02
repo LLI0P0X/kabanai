@@ -54,7 +54,7 @@ from ..actors.service import (
     role_of,
     set_status,
 )
-from ..cards.columns import parse_column
+from ..cards.columns import ScanColumns, parse_column
 from ..cards.models import CardRow
 from ..cards.repo import links_of
 from ..cards.service import (
@@ -617,11 +617,31 @@ async def _open_infra_fix(conn, *, project_id: str) -> CardRow | None:
 
     docs/02 says one infra-fix card is enough: the routing reuses it instead of
     writing a pile of identical cards.
+
+    Asking that question means reading a stored JSON column once per row, which makes
+    this a **scan** in the sense docs/06 06-conventions states (KBN-50, widened for
+    this lookup on 2026-11-02 by KBN-59): so it runs through `ScanColumns`, and an
+    unreadable `labels` answers `MALFORMED_COLUMN` naming every row the lookup
+    **reached** — never a `JSONDecodeError` out of here. The refusal propagates to
+    `post_debrief`, which is what leaves none of the escalation written: the attempt
+    stays open with its lease live, so the same report can be filed again once the
+    column is re-typed (docs/06 `post_debrief`).
+
+    The early `return` is the ruling, not an oversight: finding one is a complete
+    answer, so damage further down a queue the lookup never reached does not refuse
+    the escalation — and the doc says "the rows the lookup reached", never "every card
+    in the project", to match. Reading the whole project before deciding is the
+    alternative this card recorded and did not build.
     """
 
+    scan = ScanColumns()
     for row in await list_stage(conn, project_ref=project_id):
-        if INFRA_FIX_LABEL in json.loads(row.labels) and row.stage != "done":
+        labels = scan.parse("labels", row.labels, card_key=row.key)
+        if labels is None:
+            continue
+        if INFRA_FIX_LABEL in labels and row.stage != "done":
             return row
+    scan.refuse()
     return None
 
 
