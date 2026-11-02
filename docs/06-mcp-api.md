@@ -274,7 +274,22 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   scan, mutation — changes nothing about the row the board could not read. Which
   **column** an ask reads decides membership; which row that column belongs to
   changes only what the refusal has to **name**, and that is settled below rather
-  than left to be inferred from a sentence written about card columns. Reach
+  than left to be inferred from a sentence written about card columns. The radius
+  of the two attempt-column asks moved once more on 2026-11-02 (KBN-63), and it
+  moved by **column** rather than by ask: the history scan, which had consulted
+  `verification_results` once per attempt row, consults **three** columns of that
+  same row from that day — `verification_results`, `pointers` and `usage` —
+  because both doors started handing the last two over, and an ask that puts a
+  stored value in front of a caller has to be able to read it. Nothing else about
+  the shape moved: no ask joined the set, no name joined the code list, and the
+  pair an attempt entry carries is still `{card, column, attempt}` sorted
+  card key, then column, then attempt id. One attempt row can therefore appear in
+  one `malformed` list once **per unreadable column** of it, and `count` stays the
+  length of that list rather than the number of rows it came from. The
+  `review_queue` gate's consult did not grow with the scan, and that is
+  membership stated rather than drifted: the gate reads the report the gate
+  checks and nothing else, so a damaged `pointers` refuses the history and stands
+  in nobody's way at the gate. Reach
   stays a set this doc states, never a
   rule an ask infers for itself: those asks answer the code **directly**, and an
   ask that reaches one of those service calls from inside itself answers the same
@@ -412,7 +427,40 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   gives: the history hands the object back as the object it read, and the
   `review_queue` gate reads it as the empty report it iterates to. That is a
   verdict computed from a shape the board cannot vouch for, which is why it is
-  recorded here as a question and not settled by a card nobody asked for.
+  recorded here as a question and not settled by a card nobody asked for. That
+  question now spans **three** attempt columns and not one, on the day the scan
+  grew to read them (KBN-63): the same unjudged kind holds for `pointers` and for
+  `usage` as for `verification_results`, so an *array*, a *string*, a *number*, a
+  *boolean* or `null` stored in any of the three parses, comes back to the caller
+  as the value it is, and is refused by no read of this build — the declared-kind
+  table stays the card columns', and no `attempts` column joined it. The reason it
+  stays open is the reason the first half of that paragraph did: the history is a
+  **copy**, and a copy that re-types what it read is exactly what this doc
+  forbids, so settling it means designing what each of those columns is allowed to
+  hold and saying so in docs/03 first.
+  Two questions the widened scan cannot
+  reach are recorded beside it, because a guard's radius is only as wide as the
+  asks that run through it, and pretending otherwise is how a board starts to
+  believe a column is safe. (a) The history scan is **not** the only ask that
+  reads `pointers`: `cards.service._debrief_line` parses that column bare to
+  render a card payload's `Previous attempts` line (04-payload), and that render
+  runs through neither `ScanColumns` nor `parse_attempt_column`. So one attempt's
+  undecodable `pointers` text reaches a **card** read — `get_card`, and the
+  terminal's `card show --payload`, which call the same service — with no
+  `MALFORMED_COLUMN` in front of it, and a value that parses into a non-object
+  reaches it as an attribute lookup that is not a refusal either. That is the
+  KBN-60 defect answered for the history and still standing for the payload, and
+  it is recorded, not settled: an answer there puts a guard in front of a payload
+  **render line**, and those lines belong to 04-payload and to no card of this
+  milestone. A repair verb would close it from the other side, and repair verbs
+  belong to the KBN-49 family, not here. (b) The two blobs are measured at the
+  close as the cap's subjects `attempt.pointers` and `attempt.usage`
+  (09-server-internals), while `post_debrief` writes `pointers` as a required
+  argument under no subject of that cap — so a failure report can store a
+  `pointers` object no measured path would have accepted. That asymmetry is the
+  docs' answer as it stands, not something this card quietly closes: capping that
+  write is a decision about a verb this card does not touch, and 09's subject list
+  names exactly the writes that are capped.
   A refused
   consult writes nothing of its own: the
   flag ask leaves the row's flags as they were, publishes no `card.flagged` row
