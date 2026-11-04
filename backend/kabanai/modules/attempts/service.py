@@ -462,6 +462,13 @@ async def complete(
     with a report that fits. docs/06 `complete_attempt` states both rules, names the
     subject each refusal prints, and says where each transport's own typed argument
     answers before this code is reached.
+
+    A close also settles the producer and the card it worked on, at the same moment the
+    row closes (docs/05 "The close ends the working state"): the card stops naming its
+    producer as assignee, and an agent producer goes `idle` unless it still holds a lease
+    that is actually live on a card other than this one — a dead-but-unswept row does not
+    keep it `working`, because that lease belongs to the sweep. The close moves no stage
+    and touches no `last_seen_at`.
     """
 
     attempt = await find_attempt(conn, attempt_ref)
@@ -577,6 +584,36 @@ async def complete(
         actor_id=attempt.actor_id,
         payload={"outcome": outcome, "card_stage": card.stage},
     )
+    # The close's two settled facts (docs/05 "The close ends the working state"), written
+    # in this same transaction as the row change and the publish above, through the owning
+    # modules' writers and nothing else (one write path): `set_assignee` is the cards
+    # module's own writer for the mirror — the same sanctioned service-to-service call
+    # `release` and the sweep make — and `set_status` is the only thing in this build that
+    # writes `agents.status`, audited by its own `agent.status_changed` (owner: actors), so
+    # this module publishes no status event itself. The guard is claim's and release's:
+    # `level_of` answers `None` for a human, and `set_status` would answer `UNKNOWN_ACTOR`
+    # ("only agents carry a status"), so a human closing its own walk leaves the registry
+    # untouched. The liveness test is the board's one predicate — `live_for`, the same
+    # filter the pickup capacity gate and `whoami` read, never a re-typed `dead_leases`
+    # variant — and it asks for a live lease on a card **other than this one**: since
+    # KBN-66 a row can sit `leased` with a dead stamp, and holding an actor `working` on
+    # such a row would strand the registry on a lease the sweep is about to take away, so
+    # an actor whose only other lease is dead goes `idle` now and the sweep still owns its
+    # `offline` later. What the close does **not** do: move the card's stage (that is the
+    # actor's `move_stage`, with housekeeping as the backstop — an `in_progress` card with
+    # no assignee between this close and that move is legitimate), and touch
+    # `last_seen_at` (the heartbeat owns that column).
+    await set_assignee(conn, card_id=card.id, actor_id=None)
+    producer_level = await level_of(conn, project_id=card.project_id, actor_id=attempt.actor_id)
+    if producer_level is not None:
+        still_held = await live_for(conn, actor_id=attempt.actor_id)
+        if not any(row.card_id != card.id for row in still_held):
+            await set_status(
+                conn,
+                project_id=card.project_id,
+                actor_id=attempt.actor_id,
+                status="idle",
+            )
     return await find_attempt(conn, attempt.id)
 
 

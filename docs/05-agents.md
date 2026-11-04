@@ -118,6 +118,30 @@ closure and one budget count per attempt**. Waiting for a close, a release or th
 sweep, in that order, is the intended state of a board whose server is down; the
 window is not a stranded card, and no path re-opens the claim inside it.
 
+### The close ends the working state
+
+A lease has one ending that is not the sweep's: its holder closes the attempt —
+`complete_attempt` or `post_debrief`, the worker's own report from moment 2 above.
+At that moment two things settle, and they settle with the close itself, never in a
+later pass:
+
+- **when an attempt closes, the actor that produced it is no longer working unless it
+  holds a lease that is still live**, on a card other than this one;
+- **the card it worked on no longer names it as assignee** (03-notes: the mirror),
+  whatever verdict the attempt carried.
+
+*Still live* is the predicate of moment 1, not the shape of the row: since the middle
+moment exists, a row can sit `status='leased'` with a stamp already passed, and that is
+no reason to keep an actor `working` — the lease is the sweep's to bury, and an actor
+held `working` on it would strand the registry on a lease about to be taken away. An
+actor whose only other lease is dead goes `idle` at the close, and the sweep still owns
+its `offline` later.
+
+The close moves no stage (02-rules leaves stage moves to their own rules), so a card may
+legitimately sit `in_progress` with no assignee between this close and the move that
+follows. And only agents carry a status (03): a human's close settles the mirror and
+nothing in the registry.
+
 ## Attempt budgets (repeat)
 
 Per card: `escalation.attempt_budget_per_level` (default 2) failures per
