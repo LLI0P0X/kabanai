@@ -71,6 +71,16 @@ through `review_queue` and `in_review` before it closes.
   stuck in the stage it died in, with nobody able to close it. Any other
   actor is refused: `STALE_LEASE` while another lease is live,
   `NOT_LEASE_HOLDER` otherwise.
+  "No live lease" covers the window in which the stamp has passed and the sweep has
+  not run, so the attempt row is still `leased` (05-leases): the fallback is what a
+  dead lease opens, not only what a swept one leaves behind. **And this rule is
+  about stage moves.** The attempt verbs next to it are not stage moves and are not
+  governed by it — `complete_attempt` and `post_debrief` ask the attempt row's
+  `status` and never ask whether the lease is live, which is how the actor that
+  lost its lease files the report that routes this card: the routing table below
+  working as written, not a second rule beside this one. A hand `release` asks the
+  same row and attributes its move to the producer, which is why it clears this
+  guard rather than slipping past it (05-leases).
 - A reviewer may not be the same actor that produced the attempt.
 - Entering `review_queue` requires `complete_attempt` with
   `outcome=success` and recorded verification results where commands exist.

@@ -79,6 +79,45 @@ Housekeeping runs on a **server** tick (`housekeeping.tick_s`, default 30 s
 — server-scoped, because it must work in the runner-less MVP); no cron
 required.
 
+### The three moments of a lease
+
+A lease has **three moments**, and the verbs answer differently at each of them.
+The middle one is easy to write as if it did not exist. It exists, and it is the
+longest of the three.
+
+1. **Live** — `status='leased'` and `lease_expires_at` in the future (03-notes).
+   `heartbeat` renews it; the claim guard and the stage guards see it.
+2. **Dead and not yet swept** — the stamp has passed and the row is **still**
+   `status='leased'`, because nothing but the sweep flips it. The window lasts
+   exactly as long as the server has been down: the sweep *is* the server's own
+   tick (`housekeeping.tick_s`), so a board that is off for a day leaves every
+   lease it held standing in this window for a day. A worker whose lease died and
+   who comes back to finish its card is standing in it, and what it meets is:
+   `heartbeat` answers `STALE_LEASE`; `claim` on that card answers `ILLEGAL_MOVE`
+   naming the stage it is in, and never `ALREADY_CLAIMED`, whose body names a live
+   holder the caller could wait for; a stage move out of `in_progress` belongs to
+   the actor that recorded the last attempt and to nobody else (02-rules); hand
+   `release` (`attempt release`, a human verb) asks the attempt row's `status` and
+   not whether the lease is live, so it still abandons the row, sends the card
+   back to `ready` and clears the assignee, and attributes its move to the
+   producer. What the window leaves open is the thing the board most needs from
+   that worker: it may **close its own attempt or file its own debrief**, and that
+   report routes the card (02-routing).
+3. **Swept** — `status='expired'`, and only now the effects above: the auto
+   `timeout` debrief, the card back to `ready`, the assignee cleared, the producer
+   offline.
+
+The order is the point, and it is not a race the board closes by refusing the
+worker. The sweep infers the one failure class silence permits — `timeout` — so a
+report that arrives *before* the sweep is not a competitor to turn away: it names a
+class someone actually saw, and refusing it would route the card on a fact the
+board made up. Nor can the sweep double-count that report: `dead_leases` selects
+rows whose `status` is still `leased`, so an attempt a late close completed, a late
+debrief failed, or a hand `release` abandoned is never swept afterwards — **one
+closure and one budget count per attempt**. Waiting for a close, a release or the
+sweep, in that order, is the intended state of a board whose server is down; the
+window is not a stranded card, and no path re-opens the claim inside it.
+
 ## Attempt budgets (repeat)
 
 Per card: `escalation.attempt_budget_per_level` (default 2) failures per

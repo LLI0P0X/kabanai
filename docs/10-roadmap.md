@@ -147,6 +147,17 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
    a card goes missing unless the caller reads a footer. Reopen it if a whole
    queue refusing over one hand-typed column turns out costlier in practice than
    a listing the reader has to audit.
+5. Whether the `claim` that a dead lease refuses should say more than the stage. In
+   the window where the lease died and the sweep has not run (05-leases),
+   `claim_task` answers `ILLEGAL_MOVE` naming the card's stage, and docs/06 asks
+   that body to say nothing more. A `details` naming the dead lease — its holder,
+   its expiry — was ruled **not built** (KBN-66, 2026-11-04) on the ground
+   `ALREADY_CLAIMED`'s body already states: a caller can act on a lease it may wait
+   for, and a lease that has already died is not one. Nothing was built and nothing
+   was renamed to settle it, so the question stays open only in the direction of
+   *more detail*: reopen it if a worker that keeps meeting this window turns out to
+   need the stamp in hand to decide whether to wait, to ask for a release, or to
+   walk away.
 
 Settled on 2026-10-29, and written where the behavior lives rather than here:
 what a `merged` report does beyond writing the ledger row (07-merging — the
