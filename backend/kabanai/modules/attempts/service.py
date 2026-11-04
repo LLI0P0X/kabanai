@@ -794,18 +794,38 @@ async def release(
 
 async def expire_leases(conn) -> list[AttemptRow]:
     """Housekeeping sweep (docs/03-notes, docs/05-leases): expired leases become
-    `status=expired`, get the auto `timeout` debrief (text from
-    `guidance.timeout_debrief`, so no service holds a literal), the card returns
-    to `ready` with the assignee cleared, and the agent goes offline. Runs on the
-    server tick (`housekeeping.tick_s`), which is the only closure backstop while
-    the runner wrapper does not exist (docs/05-mvp).
+    `status=expired`, get the auto `timeout` debrief written **onto the row** they close —
+    `failure_class` and `summary`, the text read from `guidance.timeout_debrief` so no
+    service holds a literal — the card returns to `ready` with the assignee cleared, and
+    the agent goes offline. Runs on the server tick (`housekeeping.tick_s`), which is the
+    only closure backstop while the runner wrapper does not exist (docs/05-mvp).
+
+    The row is the fact and the feed is its copy, not the other way round (docs/04
+    "Attempt debrief", docs/09-enforcement): `get_card` renders its "Previous attempts"
+    section from the `attempts` columns, so a swept debrief that lived only in the
+    `attempt.debriefed` / `attempt.expired` rows was invisible to the attempt that
+    followed — the next query that wants debriefs would have lost it. `outcome` stays NULL,
+    the one column docs/03-notes excuses for these rows, and the budget's status leg
+    (`attempts.models.COUNTED_STATUSES`) counts the row precisely because it carries no
+    verdict: the sweep invents no outcome to make the second leg fire.
     """
 
     processed: list[AttemptRow] = []
     for row in await dead_leases(conn):
         card = await find_card(conn, row.card_id)
         settings = await resolve(conn, card.project_id)
-        await close_attempt(conn, attempt_id=row.id, status="expired")
+        # One value, written once and copied once: the columns the next session reads
+        # through `get_card` and `get_attempts`, and the feed row that restates it.
+        summary = settings.guidance.timeout_debrief
+        await close_attempt(
+            conn,
+            attempt_id=row.id,
+            status="expired",
+            fields={
+                "failure_class": FAILURE_CLASS_TIMEOUT,
+                "summary": summary,
+            },
+        )
         await publish(
             conn,
             module=MODULE,
@@ -826,7 +846,7 @@ async def expire_leases(conn) -> list[AttemptRow]:
             actor_id=row.actor_id,
             payload={
                 "failure_class": FAILURE_CLASS_TIMEOUT,
-                "summary": settings.guidance.timeout_debrief,
+                "summary": summary,
                 "auto": True,
             },
         )

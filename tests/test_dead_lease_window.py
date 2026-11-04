@@ -65,7 +65,7 @@ from typing import Any
 
 import httpx2
 import kabanai.core.dtime as dtime
-from kabanai.core.config import resolve_system_settings
+from kabanai.core.config import resolve_project_settings, resolve_system_settings
 from kabanai.core.db import readonly
 from kabanai.core.errors import (
     ALREADY_CLAIMED,
@@ -750,7 +750,8 @@ def test_the_sweep_passes_by_a_row_a_late_verb_already_closed(played, call, monk
     housekeeping runs **twice** to show the second pass finds nothing either. After both passes the
     reported row keeps its own status and its own class with one debrief event and a budget
     count of one, while the silent row gets the sweep's closure, one `timeout` debrief and its
-    `attempt.expired` row exactly once.
+    `attempt.expired` row exactly once — and, since KBN-67, the class and the summary the sweep
+    claims sit on that row's own columns as well, which is what the flipped pin below says.
     """
 
     _window(monkeypatch, sweep=True)
@@ -786,10 +787,17 @@ def test_the_sweep_passes_by_a_row_a_late_verb_already_closed(played, call, monk
     assert [(row.id, row.status) for row in swept] == [
         (quiet, "expired")
     ], "the silent row gets the closure the sweep owns"
-    assert swept[0].outcome is None and swept[0].failure_class is None, (
-        "observed, not endorsed: this build writes the sweep's `timeout` into the two event "
-        "rows it publishes and leaves the attempt's own `outcome`/`failure_class` NULL; the "
-        "budget still counts the row, because docs/03's predicate reads `status` too"
+    assert (
+        swept[0].failure_class == FAILURE_CLASS_TIMEOUT
+        and swept[0].summary == resolve_project_settings().guidance.timeout_debrief
+        and swept[0].outcome is None
+    ), (
+        "KBN-67 flipped this pin from `observed, not endorsed` to the ruled behavior: the sweep "
+        "writes its `timeout` class and its `guidance.timeout_debrief` summary **onto the row** "
+        "it closes (docs/04's auto-debrief passage), so the next session reads the fact off the "
+        "columns and the event rows stay the feed copy; `outcome` stays NULL, the one column "
+        "docs/03-notes excuses for a swept row, and the budget count below is unchanged because "
+        "docs/03's predicate reads `status` too"
     )
     quiet_audits = asyncio.run(_audits(silent))
     quiet_types = [event.type for event in quiet_audits]

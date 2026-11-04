@@ -24,6 +24,15 @@ the card being claimable again afterwards, a dead lease refusing a renewal
 attempt budget — a card the house closed twice at one level escalates, and the
 level that can no longer claim it answers `LEVEL_REQUIRED`.
 
+KBN-67 added the half the first pin left open: the class and the summary the sweep
+claims are **columns** on the row it closes, and the board's own reads of that row —
+`card show --payload` (docs/06 `get_card`, whose "Previous attempts" section is
+rendered from the columns) and `attempt history --card` (`get_attempts`) — answer
+them, so the attempt that follows a death it did not choose can read what happened.
+The event rows stay the *feed copy* of the same fact (docs/04, docs/09), which is why
+the feed pins above stay, and `outcome` stays NULL — the one column docs/03-notes
+excuses for a swept row.
+
 The CLI walks stay synchronous (the CLI owns an event loop) and read the board
 through `asyncio.run` around a helper, the pattern tests/test_budget_caps.py uses.
 """
@@ -32,9 +41,10 @@ import asyncio
 from datetime import timedelta
 
 import kabanai.core.dtime as dtime
-from kabanai.core.config import Guidance
+from kabanai.core.config import Guidance, resolve_project_settings
 from kabanai.core.db import readonly
 from kabanai.core.errors import LEVEL_REQUIRED, STALE_LEASE
+from kabanai.core.limits import count_tokens
 from kabanai.events.bus import feed
 from kabanai.main import housekeeping
 from kabanai.modules.actors.repo import find_agent
@@ -136,6 +146,21 @@ async def _rows(card_ref: str) -> list[tuple[str, str, str]]:
         ]
 
 
+async def _columns(card_ref: str) -> list[tuple[str | None, str | None, str | None]]:
+    """This card's attempt rows as (status, failure_class, summary), newest first.
+
+    These are the `attempts` columns, not the feed: docs/04 says `get_card` renders its
+    "Previous attempts" section from them, and docs/06 `get_attempts` hands them over, so
+    this is what the next attempt actually reads.
+    """
+
+    async with readonly() as conn:
+        return [
+            (row.status, row.failure_class, row.summary)
+            for row in await history(conn, card_ref=card_ref)
+        ]
+
+
 async def _dead(card_ref: str) -> list[str]:
     """The leases this card holds that have died but were not yet swept."""
 
@@ -185,6 +210,82 @@ def test_the_sweep_files_the_timeout_debrief_itself(monkeypatch, call) -> None:
     assert card["stage"] == "ready", "the card went back to ready, not somewhere else"
     assert card["assignee_actor_id"] is None, "the assignee mirror was cleared"
     assert asyncio.run(_status("worker")) == "offline", "the holder is marked offline"
+
+
+def test_the_next_attempt_reads_the_swept_debrief_off_the_columns(monkeypatch, call) -> None:
+    """KBN-67: the swept debrief sits on the row, and the board's own reads answer it.
+
+    The lease dies, the tick sweeps it, and then the next session's two reads are asked —
+    `card show --payload` (docs/06 `get_card`, whose "Previous attempts" section docs/04
+    says is rendered from the `attempts` columns) and `attempt history --card`
+    (`get_attempts`). A test that read only the event feed would re-implement the bug this
+    card fixes: the feed said `timeout` all along while the row said nothing, so the
+    attempt after a swept death could not see that it had already been tried. `outcome`
+    stays NULL exactly as docs/03-notes excuses it, and the feed rows stay: they are the
+    copy of the fact, never its replacement.
+    """
+
+    _sweep_once(monkeypatch)
+    _ready_card(call, "KBN-1")
+    _agent(call, "worker")
+    attempt = _claim(call, "KBN-1", "worker")
+    _lease_expiry(monkeypatch)
+    assert asyncio.run(_dead("KBN-1")) == [attempt], "the lease is dead, unswept"
+    asyncio.run(housekeeping())
+
+    assert asyncio.run(_columns("KBN-1")) == [
+        ("expired", FAILURE_CLASS_TIMEOUT, Guidance().timeout_debrief)
+    ], "the row carries the class and the summary the sweep claimed, whole"
+
+    code, answer, err = call(["card", "show", "KBN-1", "--payload"])
+    assert code == 0, f"the board refused its own card read: {err}"
+    text = str(answer["payload"])
+    assert "PREVIOUS ATTEMPTS (latest first):" in text, (
+        "the swept attempt is invisible to the card the next session claims"
+    )
+    assert f"[timeout] {Guidance().timeout_debrief}" in text, (
+        f"the section renders something other than the row's own columns: {text}"
+    )
+
+    code, rows, err = call(["attempt", "history", "--card", "KBN-1"])
+    assert code == 0, f"the terminal refused its own history: {err}"
+    assert rows[0]["attempt"] == attempt, "the swept row is the history's newest entry"
+    assert rows[0]["status"] == "expired", "the row's life is the sweep's closure"
+    assert rows[0]["failure_class"] == FAILURE_CLASS_TIMEOUT, (
+        "`get_attempts` answers the class off the row, not off the feed"
+    )
+    assert rows[0]["outcome"] is None, "docs/03-notes excuses `outcome` on a swept row, and only it"
+
+    audits = asyncio.run(_audits("KBN-1"))
+    types = [name for name, _ in audits]
+    debriefs = [payload for name, payload in audits if name == "attempt.debriefed"]
+    assert types.count("attempt.expired") == 1 and len(debriefs) == 1, (
+        "one closure and one feed copy, after the columns gained the fact"
+    )
+    assert (debriefs[0]["failure_class"], debriefs[0]["summary"]) == (
+        FAILURE_CLASS_TIMEOUT,
+        Guidance().timeout_debrief,
+    ), "the feed copy says what the columns say rather than replacing them"
+
+
+def test_the_swept_summary_is_never_a_shortened_copy() -> None:
+    """The text the sweep writes fits the cap a filed debrief is refused at.
+
+    `post_debrief` measures `summary` against `limits.debrief_summary_tokens` and refuses
+    a longer one (docs/04 rule 4: caps refuse, they never truncate). The sweep has no
+    caller to refuse — a housekeeping tick that found its own `guidance.timeout_debrief`
+    over that cap would be the one place a silently shortened debrief could reach
+    `attempts.summary`, which is the column the card read now renders. This pin is about
+    the two settings, so both are read and no length is typed here.
+    """
+
+    settings = resolve_project_settings()
+    measured = count_tokens(settings.guidance.timeout_debrief)
+    assert measured <= settings.limits.debrief_summary_tokens, (
+        f"`guidance.timeout_debrief` measures {measured} tokens against "
+        f"`limits.debrief_summary_tokens` = {settings.limits.debrief_summary_tokens}, so the "
+        "sweep would be writing a summary the filed-debrief path refuses"
+    )
 
 
 def test_the_card_is_claimable_again_after_the_house_closed_it(monkeypatch, call) -> None:
