@@ -290,8 +290,12 @@ def _debrief_line(debrief: AttemptRow) -> str:
     """docs/04 "Previous attempts": verdict, summary, transcript pointer.
 
     The verdict is the debrief's own words — `outcome` and `failure_class` —
-    never a re-derived guess; a row that closed without a verdict (an expired
-    lease whose auto debrief lives in the event feed) renders what it has.
+    never a re-derived guess, and a row renders what it has: a successful close
+    carries an `outcome` and no summary, so it comes out as the verdict alone. A
+    swept lease is not a row whose verdict lives elsewhere — since KBN-67 the
+    sweep writes its `timeout` class and its `guidance.timeout_debrief` summary
+    onto the row it closes, so this renders `[timeout] <that text>` off its own
+    columns and the `attempt.debriefed` feed row restates the same fact.
     """
 
     verdict = "/".join(part for part in (debrief.outcome, debrief.failure_class) if part)
@@ -944,10 +948,13 @@ def _debriefed(row: AttemptRow) -> bool:
     """An attempt row that carries a debrief of its own.
 
     `post_debrief` writes the verdict into the row it closes and `complete` writes
-    `outcome`, so a row with neither is one the board closed on the agent's behalf:
-    housekeeping's timeout debrief lives in the event feed (`attempt.debriefed`),
-    not in the row. There is nothing in the row to inline; the prose still reached
-    the feed, and `payload` invents nothing (KBN-4 owns that route's rows).
+    `outcome`; since KBN-67 the housekeeping sweep writes its `timeout` class and
+    its summary there too, because the `attempt.debriefed` feed row is the copy of
+    that fact and not its only home (docs/04). The close that still leaves all
+    three columns empty is a human's hand release: `attempts.service.release`
+    closes the row as `abandoned` with no fields and puts its `reason` only in the
+    `attempt.released` payload, so there is nothing in that row to inline; the
+    prose still reached the feed, and `payload` invents nothing.
     """
 
     return bool(row.summary or row.outcome or row.failure_class)
