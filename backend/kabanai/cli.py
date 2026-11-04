@@ -99,10 +99,97 @@ VERDICT_FIELDS = ("cmd", "ok", "output_ref")
 VERDICT_ORDER = ITEM_SEP.join(VERDICT_FIELDS)
 
 
+#: the character that protects a delimited entry from its own separator
+#: (03-notes, 06-conventions): `\|` is a literal separator, `\\` a literal
+#: backslash. A backslash that starts neither of these is not an escape.
+ITEM_ESC = "\\"
+#: what each declared escape becomes, and the only two the grammar declares, so
+#: `legal` on the refusal can name them instead of describing them.
+ITEM_ESCAPES: dict[str, str] = {ITEM_SEP: ITEM_SEP, ITEM_ESC: ITEM_ESC}
+
+
+def _unescape(field: str) -> str:
+    """The declared escapes of a field before the last present one; every other backslash stays."""
+
+    out: list[str] = []
+    at = 0
+    while at < len(field):
+        nxt = field[at + 1 : at + 2]
+        if field[at] == ITEM_ESC and nxt in ITEM_ESCAPES:
+            out.append(ITEM_ESCAPES[nxt])
+            at += 2
+            continue
+        out.append(field[at])
+        at += 1
+    return "".join(out)
+
+
+def _cut(option: str, order: Sequence[str]) -> list[str]:
+    r"""Cut one delimited entry into its declared fields, escapes honoured (03-notes).
+
+    A boundary is a separator that is not part of an escape sequence: the first
+    `len(order) - 1` of them set the boundaries and everything after the last one
+    is the last field, which is why a last field carrying a quoted alternation —
+    `a1|a text|grep -nE "left|right" notes.md` — is one well-formed entry and not
+    three. The cut stays positional from the left, so an entry that declares no
+    escape is cut exactly as it has always been and nothing stored correctly
+    today changes shape.
+
+    The declared escapes resolve in every field **before** the last present one,
+    and never in that last field itself — not even when the tail is missing,
+    because a `verify` or `output_ref` typed whole is full of `\|` written by a
+    regex author who meant a literal pipe, and resolving it there would quietly
+    change what the stored command matches. So the entry that escapes a separator
+    in a field before the last has said it knows this grammar, and for that entry
+    the declared order is exact: carrying more unescaped separators than
+    `len(order) - 1` is a string the caller mis-typed, and choosing which of them
+    was meant for the last field would store a boundary this transport invented.
+    That refuses, naming the offset the surplus separator sits at, so the caller
+    fixes the string instead of guessing at it (06-conventions, the transport case
+    of `MALFORMED_ARGUMENT`).
+    """
+
+    last = len(order) - 1
+    fields: list[str] = []
+    escapes_in: list[int] = []
+    start = 0
+    surplus: int | None = None
+    at = 0
+    while at < len(option):
+        char = option[at]
+        nxt = option[at + 1 : at + 2]
+        if char == ITEM_ESC and nxt in ITEM_ESCAPES:
+            escapes_in.append(len(fields))
+            at += 2
+            continue
+        if char == ITEM_SEP:
+            if len(fields) < last:
+                fields.append(option[start:at])
+                start = at + 1
+            elif surplus is None:
+                surplus = at
+        at += 1
+    fields.append(option[start:])
+    # An escape is only honoured in a field that is not the last present one, and
+    # it is such a field that declares the entry knows this grammar.
+    resolved = len(fields) - 1
+    if surplus is not None and any(where < resolved for where in escapes_in):
+        expected = ITEM_SEP.join(order)
+        raise reject(
+            MALFORMED_ARGUMENT,
+            f"a delimited entry is {expected}; {option!r} escapes a separator and "
+            f"still carries one that is not escaped, at offset {surplus} past the "
+            f"{last} boundaries of its {len(order)} fields",
+            legal=sorted(ITEM_ESC + key for key in ITEM_ESCAPES),
+            details={"entry": option, "expected": expected, "position": surplus},
+        )
+    return [_unescape(one) for one in fields[:resolved]] + fields[resolved:]
+
+
 def _item(option: str, names: Sequence[str]) -> Mapping:
     """`a|b|c` -> {name: value}; a missing tail part stays absent, never invented."""
 
-    return dict(zip(names, option.split(ITEM_SEP, len(names) - 1), strict=False))
+    return dict(zip(names, _cut(option, names), strict=False))
 
 
 def _acceptance(items: Sequence[str] | None) -> list[dict] | None:
