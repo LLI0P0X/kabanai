@@ -120,9 +120,9 @@ window is not a stranded card, and no path re-opens the claim inside it.
 
 ### The close ends the working state
 
-A lease has one ending that is not the sweep's: its holder closes the attempt —
-`complete_attempt` or `post_debrief`, the worker's own report from moment 2 above.
-At that moment two things settle, and they settle with the close itself, never in a
+A lease has one ending that is not the sweep's: its holder closes the attempt with its
+own report from moment 2 above — by `complete_attempt`, or by `post_debrief`. At the
+completion close two things settle, and they settle with the close itself, never in a
 later pass:
 
 - **when an attempt closes, the actor that produced it is no longer working unless it
@@ -141,6 +141,11 @@ The close moves no stage (02-rules leaves stage moves to their own rules), so a 
 legitimately sit `in_progress` with no assignee between this close and the move that
 follows. And only agents carry a status (03): a human's close settles the mirror and
 nothing in the registry.
+
+The rule is stated for the completion close. A debrief close (`post_debrief`) ends the
+lease too and routes the card by `failure_class` (02-routing), and it does not settle
+these two facts: the producer is left `working` and the card keeps naming it as its
+assignee. That gap is a named hole, not a rule; nothing in this section covers it.
 
 ## Attempt budgets (repeat)
 
