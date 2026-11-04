@@ -289,3 +289,35 @@ CREATE INDEX idx_links_to       ON card_links (to_card, type);
   is a delete through the cards service (`unlink_card`, 06-tools) that writes a
   `card.unlinked` event. Same-project and no-cycle rules are in 02-rules;
   without the delete path the `env` failure class can strand a card for good.
+- **The delimited entry grammar belongs to the terminal.** The four columns
+  whose entries carry named fields — `acceptance` `[{id,text,verify}]`,
+  `verification` `[{cmd,note}]`, `context_pointers` `[{path,note}]` and
+  `attempts.verification_results` `[{cmd,ok,output_ref}]` — are JSON text, and
+  the MCP door carries them as JSON. The terminal types one entry per flag, each
+  entry a delimited value in the field order the DDL comments above name
+  (`labels` is the odd one out: one string per flag, never cut). How such an
+  entry is cut was never written anywhere in these docs — 09-server-internals
+  says so outright — and it is written here now, because the parser is about to
+  enforce it: **a separator is a field boundary unless it is escaped, and the
+  last field keeps everything after the last boundary.** The first
+  `len(fields) - 1` unescaped separators are the boundaries and whatever follows
+  the last of them belongs to the last field, which is why a verify command
+  holding a quoted alternation — `a1|a text|grep -nE "left|right" notes.md` — is
+  a well-formed entry today and stays one. The escape spellings are `\|` for a
+  literal separator and `\\` for a literal backslash, and they are resolved in
+  the fields **before the last one**; the last field is stored exactly as typed,
+  because in the remainder no separator can become a boundary and there is
+  nothing there to escape — a regex `\|` sitting in a `verify`, a `note` or an
+  `output_ref` keeps the bytes it was typed with. Any other backslash is
+  verbatim: the store is full of `\.` patterns and paths, and a rule that ate
+  them would be a worse bug than the cut it fixes. An entry that escapes a
+  separator in a field before the last one has declared it knows this grammar,
+  and for that entry the declared order is exact: at most `len(fields) - 1`
+  unescaped separators, and a surplus is refused rather than pushed into the
+  last field — `MALFORMED_ARGUMENT`, whose `details` name the entry, the
+  expected order and the offset of the first surplus separator (06-conventions).
+  An entry that declares no escape is cut exactly as it has always been, so
+  nothing this board stores correctly today changes shape. What is left is an
+  asymmetry, and it is a fact about stored data rather than a defect to smooth
+  over: entries written before this rule keep their bytes, a field ending in a
+  lone backslash included, and no verb of this build repairs one.

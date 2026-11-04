@@ -332,9 +332,10 @@ it, the project read cuts it, and both closed models still refuse an unknown key
 - **One card-edit path, ten named fields.** `cards.service.update` is the only
   function that writes a card's refiner fields, and both doors call it: the MCP
   `update_card` tool (06-tools) and `kabanai card update <key> --actor <name>`
-  at the terminal, the sibling of `kabanai card add`. The CLI grammar has no
-  table of its own anywhere in these docs, so the flag→field map is named here,
-  once: `--title`→`title_en`, `--description`→`description_en`,
+  at the terminal, the sibling of `kabanai card add`. No table of the CLI's
+  verbs and flags exists anywhere in these docs — 03-notes now states how one
+  delimited entry is cut, but nothing lists the verbs — so the flag→field map is
+  named here, once: `--title`→`title_en`, `--description`→`description_en`,
   `--acceptance`→`acceptance`, `--verification`→`verification`,
   `--pointer`→`context_pointers`, `--label`→`labels`, `--docs-notes`→`docs_notes`,
   `--priority`→`priority`, `--min-level`→`min_level`, `--branch`→`branch`. The
