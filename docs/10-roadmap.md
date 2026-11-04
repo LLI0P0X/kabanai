@@ -158,6 +158,27 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
    *more detail*: reopen it if a worker that keeps meeting this window turns out to
    need the stamp in hand to decide whether to wait, to ask for a release, or to
    walk away.
+6. Whether the flag **keys** that the `cards.flags` DDL comment sketches in 03 are
+   ever a grammar the board enforces at **read**. Settled for the read guard
+   (KBN-64, 2026-11-04), and the bound is written where that set is described
+   (06-conventions): the `MALFORMED_COLUMN` set answers a column's **outer** kind,
+   the same DDL types the column TEXT with a default of `{}` and names no key
+   grammar, and a comment is not DDL — so a stored `{"needs_human": "yes"}` is
+   read **as it stands** by the claim consult, by `flag_card` and by a listing
+   filtered by `flag`, and the key and value-kind rules live at the write alone
+   (`cards.service.flag` refuses an unknown key, a bad `risk` level, a
+   `needs_human` or `suggest_split` that is not a boolean). Refused is not the same
+   as closed. What stays open is two decisions, each its own card and neither to be
+   built halfway: a **03 schema decision** — declare that sketch as the column's
+   shape, or say in prose that it stays a sketch — and a **09 `tools/` decision**, a
+   repository-side reader that reports a stored row no verb of this build could
+   have written, which is the only way a hand-edited database becomes visible to
+   the board. A read guard over the flag keys is the shape the first decision would
+   produce, and it would make `flags` the only column whose inner shape is checked
+   at read. One asymmetry is worth knowing before either card opens: the claim
+   consult and the queue ask whether `needs_human` **is** `True`, while a `flag`
+   listing filter asks truthiness, so a stored string `"yes"` hides the card from
+   an agent's claim and still shows it in the escalation listing.
 
 Settled on 2026-10-29, and written where the behavior lives rather than here:
 what a `merged` report does beyond writing the ledger row (07-merging — the
