@@ -295,17 +295,21 @@ it, the project read cuts it, and both closed models still refuse an unknown key
   anchored to the installation — the checkout the running `kabanai` package
   itself lives in, its `data/kabanai.sqlite`, computed from the package's own
   location rather than the process's working directory. The same verb run from
-  any working directory aims at the same board; a worktree or a probe directory
-  cannot quietly adopt a `data/` of its own. This is not a config key: the
-  `projects.settings` layer of the deep-merge chain lives inside the very board
-  file this path would have to name, so the resolution has to happen before any
-  config can be read. Opening a path that does not name a board — no file
-  there, bytes that are not a SQLite database, or a SQLite file carrying no
-  `alembic_version` table — is refused `NOT_A_BOARD` (06-conventions) with the
-  path tried in `details`: the caller is never handed an empty store whose
-  first lookup would answer `UNKNOWN_CARD` for a board nobody opened, and a
-  read never creates the file or its parent directory as a side effect. Only
-  the migration builds a board; no verb upgrades one to make itself answer.
+  any working directory aims at the same board, because the anchor follows the
+  package and not the process: a directory one merely ran from — a probe
+  directory, a shell's cwd — cannot adopt a `data/` of its own. A second
+  checkout of the project is a second installation and keeps its own board, and
+  one that was never migrated answers `NOT_A_BOARD` (06-conventions) below
+  rather than an empty store. This is not a config key: the `projects.settings`
+  layer of the deep-merge chain lives inside the very board file this path would
+  have to name, so the resolution has to happen before any config can be read.
+  Opening a path that does not name a board — no file there, bytes that are not
+  a SQLite database, or a SQLite file carrying no `alembic_version` table — is
+  refused `NOT_A_BOARD` (06-conventions) with the path tried in `details`: the
+  caller is never handed an empty store whose first lookup would answer
+  `UNKNOWN_CARD` for a board nobody opened, and a read never creates the file or
+  its parent directory as a side effect. Only the migration builds a board; no
+  verb upgrades one to make itself answer.
 - **SQLite pragmas are per connection.** `PRAGMA foreign_keys` is off by
   default for every new connection, so the pragma written at the top of the
   03 DDL shapes only the migration's own connection: it has to be issued where
