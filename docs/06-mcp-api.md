@@ -81,15 +81,25 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
   reaches and what a refusal must name for each),
   `INCOMPLETE_VERIFICATION` (an
   `outcome=success` report that leaves a command this card declares out of it —
-  the paragraph below) and `BUSY` (the store
+  the paragraph below), `BUSY` (the store
   would not hand over its write lock within `database.busy_timeout_ms`, so the
   service read no board state at all and can name nothing about the card: the
   caller's move is to run the same call again, not to edit anything — the
-  `details` carry the timeout that expired, which is the only fact there is).
-  A refusal of the *store*, not of the board, and it still gets a named code
-  rather than a driver traceback, because the deployment store is PostgreSQL
-  (09-server-internals) and a lock failure there is the same contract behind a
-  different driver. `MALFORMED_ARGUMENT` refuses neither the board nor the
+  `details` carry the timeout that expired, which is the only fact there is),
+  and `NOT_A_BOARD` (the file the board path names is not a board — no file
+  there, bytes that are not a SQLite database, or a SQLite file carrying no
+  `alembic_version` table — so the service read no board state at all and can
+  name nothing about any card: the caller's move is to name the board it meant
+  with `KABANAI_DB` or `--db`, or build the named file with the migration,
+  never to read an empty store as `UNKNOWN_CARD` or `UNKNOWN_PROJECT`; the
+  `details` carry the `path` that was tried).
+  `BUSY` and `NOT_A_BOARD` are refusals of the *store*, not of the board, and
+  they still get named codes rather than driver tracebacks, because the
+  deployment store is PostgreSQL (09-server-internals) and a lock failure
+  there is the same contract behind a different driver; `NOT_A_BOARD` names
+  the *file* the board path resolved to (09-server-internals), not anything in
+  it, and is answered before an empty store can be handed to a caller.
+  `MALFORMED_ARGUMENT` refuses neither the board nor the
   store but the *argument*: the value does not fit the grammar that argument is
   declared with, and no reading of it may be stored as if it did. It answers
   wherever an argument cannot be carried by the grammar it is declared with, and
