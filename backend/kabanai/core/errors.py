@@ -99,6 +99,20 @@ class RejectionCode(StrEnum):
     until those routes exist — an answer that fits nothing in this list is a
     refusal without a code, and that is a bug worth naming, not a code to coin
     quietly.
+
+    `NOT_A_BOARD` joined the list on 2026-12-10 (KBN-70), named by the docs/06
+    Conventions entry before any code answered with it: the file the board path
+    names is not a board — no file there, bytes that are not a SQLite database,
+    or a SQLite file carrying no `alembic_version` table — and `core.db`
+    refuses it at the one place every open passes, carrying the `path` it tried
+    in `details`. Like `BUSY` it is a refusal of the *store*, not of the board,
+    raised before any board state is read: the caller can name nothing about
+    any card, because the board was never opened. What it replaces is the empty
+    store — a path resolved against the process CWD, or a migration
+    placeholder — whose first lookup answered `UNKNOWN_CARD` or
+    `UNKNOWN_PROJECT` for a board the caller never opened. Only the migration
+    builds a board; a refused open never creates the file or its parent
+    directory, and no verb upgrades a board to make itself answer.
     """
 
     NO_TASK = "NO_TASK"
@@ -123,6 +137,7 @@ class RejectionCode(StrEnum):
     MALFORMED_ARGUMENT = "MALFORMED_ARGUMENT"
     MALFORMED_COLUMN = "MALFORMED_COLUMN"
     INCOMPLETE_VERIFICATION = "INCOMPLETE_VERIFICATION"
+    NOT_A_BOARD = "NOT_A_BOARD"
 
 
 # One name per code: services pass these to `reject`, never a string literal.
@@ -148,6 +163,7 @@ BUSY = RejectionCode.BUSY
 MALFORMED_ARGUMENT = RejectionCode.MALFORMED_ARGUMENT
 MALFORMED_COLUMN = RejectionCode.MALFORMED_COLUMN
 INCOMPLETE_VERIFICATION = RejectionCode.INCOMPLETE_VERIFICATION
+NOT_A_BOARD = RejectionCode.NOT_A_BOARD
 
 
 class RejectionData(BaseModel):

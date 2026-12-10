@@ -914,11 +914,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.top.parse_args(argv)
     if args.db:
         os.environ[DB_PATH_ENV] = args.db
-    if args.group == "backup":
-        asyncio.run(snapshot_board(args.dest))
-        return 0
+    # The backup verb opens the board too, so it sits inside the same refusal
+    # handling: a path that names no board answers NOT_A_BOARD (docs/06) here
+    # as well, never a traceback from the snapshot.
     try:
-        _render(asyncio.run(_dispatch(args)))
+        if args.group == "backup":
+            asyncio.run(snapshot_board(args.dest))
+        else:
+            _render(asyncio.run(_dispatch(args)))
     except Rejected as exc:
         return _refusal(exc)
     return 0

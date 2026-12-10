@@ -32,6 +32,17 @@ A third thing lives here because it is a property of the connection too: the
 handed to the driver as the connection opens rather than left at a driver default
 nobody named. When that wait runs out the caller gets `BUSY` (docs/06) rather
 than a driver traceback — see `_refuse_lock_timeouts`.
+
+The board path itself is resolved once, here, and nowhere else: `KABANAI_DB`
+(which the CLI's `--db` sets) names it explicitly, and with neither given the
+default is anchored to the installation — the checkout the running `kabanai`
+package lives in — never to the process CWD (docs/09-server-internals). Every
+opener below first refuses a path that does not name a board: no file there,
+bytes that are not a SQLite database, or a SQLite file carrying no
+`alembic_version` table answers `NOT_A_BOARD` (docs/06) with the path tried in
+`details`. A read never creates the file or its parent directory as a side
+effect; only the migration builds a board, and no verb upgrades one to make
+itself answer.
 """
 
 from __future__ import annotations
@@ -39,6 +50,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from sqlalchemy import event
 from sqlalchemy import text as sa_text
@@ -46,10 +58,20 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from .config import resolve_system_settings
-from .errors import BUSY, reject
+from .errors import BUSY, NOT_A_BOARD, reject
 
 DB_PATH_ENV = "KABANAI_DB"
-DEFAULT_DB_PATH = "data/kabanai.sqlite"
+
+#: The checkout the running package lives in, resolved once from the package's
+#: own location: `backend/kabanai/core/db.py` -> core, kabanai, backend, root.
+_INSTALL_ROOT = Path(__file__).resolve().parents[3]
+
+#: The default board file, anchored to the installation rather than the process
+#: CWD (docs/09-server-internals): a relative default adopted whatever
+#: directory a verb ran from, so a worktree or a probe directory became the
+#: board nobody built there. `KABANAI_DB` (which the CLI's `--db` sets) names
+#: the path explicitly and passes through as given.
+DEFAULT_DB_PATH = str(_INSTALL_ROOT / "data" / "kabanai.sqlite")
 
 #: SQLite's per-connection default is off; docs/03's FKs are decoration until
 #: this is the first statement every connection runs (docs/09-enforcement).
@@ -70,6 +92,20 @@ FK_SETTING = "PRAGMA foreign_keys"
 #: (docs/09: the MVP store is SQLite, the deployment store is PostgreSQL).
 LOCK_MARKERS: tuple[str, ...] = ("database is locked", "database is busy")
 
+#: The bytes every SQLite database file starts with. A file whose head is not
+#: this is not a database whatever its name; an empty file passes vacuously —
+#: SQLite reads it as an empty database — and the marker check refuses it there.
+SQLITE_MAGIC = b"SQLite format 3\x00"
+
+#: The table the migration stamps a board with (docs/03). A SQLite file that
+#: carries no such table was never migrated, so it is not a board.
+BOARD_MARKER_TABLE = "alembic_version"
+
+#: The marker query: does the opened file carry the migration's stamp?
+_MARKER_QUERY = sa_text(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :name"
+)
+
 
 def busy_timeout_ms() -> int:
     """The configured wait for the store's write lock (docs/09-config)."""
@@ -78,6 +114,14 @@ def busy_timeout_ms() -> int:
 
 
 def db_path() -> str:
+    """The single resolver of the board path (docs/09-server-internals).
+
+    `KABANAI_DB` names it explicitly — which the CLI's `--db` sets — and with
+    neither given the anchored default answers. Nothing re-derives the path
+    against the process CWD: the default is absolute, computed once from the
+    installation's own location.
+    """
+
     return os.environ.get(DB_PATH_ENV, DEFAULT_DB_PATH)
 
 
@@ -86,9 +130,67 @@ def db_url() -> str:
 
 
 def ensure_db_dir() -> None:
+    """Create the board's parent directory — the migration's side only.
+
+    No opener calls this: the guard below refuses a path that names no board
+    file, and a read never creates the file or its directory (docs/09). Only
+    the migration builds a board, and building one creates where it lives.
+    """
+
     parent = os.path.dirname(db_path())
     if parent:
         os.makedirs(parent, exist_ok=True)
+
+
+def _require_board_file(path: str) -> None:
+    """Refuse, before any open, a board path that does not name a board file.
+
+    Two of the three `NOT_A_BOARD` conditions are file facts readable without a
+    driver: a file is there, and its bytes start with SQLite's header. A
+    missing file is refused here and never created — not the file, not its
+    parent directory (docs/09-server-internals). The third condition needs SQL
+    and lives in `_require_board_marker`, on the opened connection.
+    """
+
+    if not os.path.isfile(path):
+        raise reject(
+            NOT_A_BOARD,
+            f"the board path {path} does not name a board file: nothing was read"
+            f" or written, and a read never creates one — point {DB_PATH_ENV} or"
+            " --db at the board, or build the named file with the migration",
+            details={"path": path},
+        )
+    with open(path, "rb") as head:
+        magic = head.read(len(SQLITE_MAGIC))
+    if magic and magic != SQLITE_MAGIC:
+        raise reject(
+            NOT_A_BOARD,
+            f"the file {path} is not a SQLite database, so it is not a board:"
+            f" nothing was read or written — point {DB_PATH_ENV} or --db at"
+            " the board",
+            details={"path": path},
+        )
+
+
+async def _require_board_marker(conn, path: str) -> None:
+    """Refuse a file the migration never stamped: no `alembic_version` table.
+
+    A SQLite file without the marker was never migrated, so it is not a board.
+    Refusing on the opened connection is what keeps a caller from being handed
+    an empty store whose first lookup would answer `UNKNOWN_CARD` for a board
+    nobody opened (docs/06 names the code).
+    """
+
+    found = await conn.execute(_MARKER_QUERY, {"name": BOARD_MARKER_TABLE})
+    if found.first() is None:
+        raise reject(
+            NOT_A_BOARD,
+            f"the SQLite file {path} carries no {BOARD_MARKER_TABLE} table, so"
+            " the migration never built it and it is not a board: nothing was"
+            f" read or written — build it with the migration, or point"
+            f" {DB_PATH_ENV} or --db at the board",
+            details={"path": path},
+        )
 
 
 def _manual_isolation(dbapi_connection, connection_record) -> None:
@@ -176,12 +278,18 @@ async def transaction() -> AsyncIterator:
     SQLAlchemy's own transaction keyword, so SQLite's write lock belongs to
     this transaction from the moment it opens: a service that reads a guard
     after this point cannot be matched by another process's guard read.
+
+    The path is resolved once here and the board guard runs before the engine
+    is built: a write never creates a board file, and a write against a
+    not-a-board path is refused before anything is opened (docs/09).
     """
 
-    ensure_db_dir()
+    path = db_path()
+    _require_board_file(path)
     engine = _engine(write_lock=True)
     try:
         async with _refuse_lock_timeouts(), engine.begin() as conn:
+            await _require_board_marker(conn, path)
             yield conn
     finally:
         await engine.dispose()
@@ -194,24 +302,37 @@ async def readonly() -> AsyncIterator:
     The FK pragma comes from the engine's `begin` hook, so a reference docs/03
     forbids is refused on the way in, not only on the way out — and a read
     connection never becomes a silent write.
+
+    A read against a path that names no board refuses `NOT_A_BOARD` and creates
+    nothing — not the file, not its parent directory (docs/09-server-internals).
     """
 
-    ensure_db_dir()
+    path = db_path()
+    _require_board_file(path)
     engine = _engine()
     try:
         async with _refuse_lock_timeouts(), engine.connect() as conn:
+            await _require_board_marker(conn, path)
             yield conn
     finally:
         await engine.dispose()
 
 
 async def snapshot_board(destination: str) -> None:
-    """SQLite `VACUUM INTO` compaction snapshot (docs/09-backups)."""
+    """SQLite `VACUUM INTO` compaction snapshot (docs/09-backups).
 
-    ensure_db_dir()
+    The same guard as every other opener: a snapshot of a path that names no
+    board refuses `NOT_A_BOARD`, and the backup verb creates no board file —
+    `VACUUM INTO` against a fresh empty database would otherwise compact
+    nothing into the destination and leave a board that never existed (docs/09).
+    """
+
+    path = db_path()
+    _require_board_file(path)
     engine = _engine()
     try:
         async with _refuse_lock_timeouts(), engine.connect() as conn:
+            await _require_board_marker(conn, path)
             await conn.execute(sa_text("VACUUM INTO :dest").bindparams(dest=destination))
     finally:
         await engine.dispose()
