@@ -17,6 +17,8 @@ frontend/dist/
 data/
 runs/
 worktrees/
+tmp/
+tmp/
 
 # machine-local config and secrets (tokens live in env, never in tracked files)
 .env
