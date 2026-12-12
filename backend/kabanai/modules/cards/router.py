@@ -16,7 +16,7 @@ from ...core.db import readonly
 from ...core.tokens import bearer_presentation
 from ..actors.service import authenticate
 from ..projects.service import project_id as project_scope
-from .service import find_card, list_stage
+from .service import comments, find_card, list_stage
 
 router = APIRouter(tags=["cards"])
 
@@ -44,3 +44,19 @@ async def one_card(key: str, authorization: str = Header(...)) -> dict[str, Any]
             conn, presentation=bearer_presentation(authorization), project_id=card.project_id
         )
         return card.model_dump(mode="json")
+
+
+@router.get("/cards/{key}/comments")
+async def card_comments(
+    key: str,
+    authorization: str = Header(...),
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Comments of a card, newest first (docs/06 `get_comments`)."""
+
+    async with readonly() as conn:
+        card = await find_card(conn, key)
+        await authenticate(
+            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        )
+        return await comments(conn, card_ref=key, limit=limit)

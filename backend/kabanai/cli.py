@@ -50,6 +50,7 @@ from .modules.attempts.service import (
 from .modules.attempts.service import release as release_lease
 from .modules.cards.service import (
     comment,
+    comments,
     find_card,
     list_rows,
     parse_column,
@@ -82,6 +83,7 @@ READ_ONLY = frozenset(
         ("token", "whoami"),
         ("card", "show"),
         ("card", "list"),
+        ("card", "comments"),
         ("attempt", "current"),
         ("attempt", "history"),
         ("branch", "show"),
@@ -402,6 +404,9 @@ class _Parser:
         say.add_argument("key")
         say.add_argument("--actor", required=True)
         say.add_argument("--text", required=True)
+        read_comments = self.group("card").add_parser("comments")
+        read_comments.add_argument("key")
+        read_comments.add_argument("--limit", type=int)
         flg = self.group("card").add_parser("flag")
         flg.add_argument("key")
         flg.add_argument("--actor", required=True)
@@ -691,6 +696,20 @@ async def _card_comment(conn, args: argparse.Namespace) -> object:
     return {"key": row.key, "comment": "added"}
 
 
+async def _card_comments(conn, args: argparse.Namespace) -> object:
+    """The terminal sibling of `get_comments` (docs/06): one service call, one body.
+
+    The verb calls `cards.service.comments` exactly once — the guard, the
+    projection and the scan order all live in that one call, so this transport
+    holds no rule of its own. The answer is the door's body — a list of
+    ``{actor_id, text, created_at}`` entries, newest first — so the two doors
+    can be compared verbatim; a refusal reaches stderr with the same code and
+    the same `details` the door renders.
+    """
+
+    return await comments(conn, card_ref=args.key, limit=args.limit)
+
+
 async def _card_flag(conn, args: argparse.Namespace) -> object:
     """The terminal sibling of `flag_card` (docs/06): one service call, one body.
 
@@ -936,6 +955,7 @@ VERBS: dict[tuple[str, str], Callable] = {
     ("card", "show"): _card_show,
     ("card", "move"): _card_move,
     ("card", "comment"): _card_comment,
+    ("card", "comments"): _card_comments,
     ("card", "flag"): _card_flag,
     ("card", "list"): _card_list,
     ("card", "next"): _card_next,

@@ -70,6 +70,7 @@ from .models import (
     LinkRow,
 )
 from .repo import (
+    comments_for_card,
     delete_link,
     distinct_labels,
     find,
@@ -935,6 +936,54 @@ async def comment(conn, *, card_ref: str, actor_id: str, text: str) -> CardRow:
         payload={"text": text},
     )
     return card
+
+
+async def comments(conn, *, card_ref: str, limit: int | None = None) -> list[dict]:
+    """This card's comments, newest first (docs/06 `get_comments`).
+
+    A comment is an event row (03-notes): ``type='comment.added'``, payload
+    ``{text}``. The read is scoped by the card's project (through ``find_card``),
+    and a comment payload that does not hold the JSON docs/03 declares for it
+    answers ``MALFORMED_COLUMN`` naming the card and the column, as a scan that
+    refuses the whole read before any ``limit`` cut (06-conventions).
+
+    The projection copies what it reads: each entry names the actor who wrote
+    the comment (``actor_id``), the comment text (``text``) and the moment it
+    was written (``created_at``). No verb of this build re-types an event
+    row's payload — events are append-only — so the repair is repository-side.
+    """
+    card = await find_card(conn, card_ref)
+    rows = await comments_for_card(conn, card_id=card.id)
+    damaged: list[dict] = []
+    result: list[dict] = []
+    for row in rows:
+        try:
+            parsed = json.loads(row.payload)
+        except (json.JSONDecodeError, TypeError):
+            damaged.append({"card": card.key, "column": "payload"})
+            continue
+        if not isinstance(parsed, dict) or "text" not in parsed:
+            damaged.append({"card": card.key, "column": "payload"})
+            continue
+        result.append(
+            {
+                "actor_id": row.actor_id,
+                "text": parsed["text"],
+                "created_at": row.created_at,
+            }
+        )
+    if damaged:
+        damaged.sort(key=lambda pair: (pair["card"], pair["column"]))
+        first = damaged[0]
+        plural = "" if len(damaged) == 1 else "s"
+        raise reject(
+            MALFORMED_COLUMN,
+            f"this read {len(damaged)} comment payload{plural} that do not hold "
+            f"the JSON docs/03 declares for them — {first['column']} of "
+            f"{first['card']} among them",
+            details={"malformed": damaged, "count": len(damaged)},
+        )
+    return result if limit is None else result[:limit]
 
 
 async def blocking_open(conn, card_id: str) -> list[str]:

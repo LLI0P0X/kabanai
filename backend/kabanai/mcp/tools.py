@@ -40,7 +40,16 @@ from ..modules.attempts.service import (
 from ..modules.attempts.service import heartbeat as touch_lease
 from ..modules.attempts.service import next_task as pick_next
 from ..modules.attempts.service import post_debrief as file_debrief
-from ..modules.cards.service import comment, find_card, flag, list_rows, payload, raw, unlink
+from ..modules.cards.service import (
+    comment,
+    comments,
+    find_card,
+    flag,
+    list_rows,
+    payload,
+    raw,
+    unlink,
+)
 from ..modules.cards.service import move as move_card
 from ..modules.cards.service import update as write_fields_through
 from ..modules.gitops.service import ledger as ledger_of
@@ -492,6 +501,29 @@ async def add_comment(card_key: str, text: str) -> dict[str, object]:
         return refusal(exc)
 
 
+async def get_comments(card_key: str, limit: int | None = None) -> dict[str, object]:
+    """docs/06 `get_comments`: this card's comments, newest first.
+
+    Each entry names the actor (``actor_id``), the comment text (``text``) and
+    the moment it was written (``created_at``). The terminal sibling is
+    ``kabanai card comments <key>`` and the REST sibling is
+    ``GET /cards/{key}/comments``; both answer from the same service call
+    (``cards.service.comments``), and neither transport builds its own view.
+
+    A comment payload that does not parse answers ``MALFORMED_COLUMN`` as a
+    scan that refuses the whole read before any ``limit`` cut (06-conventions).
+    """
+
+    try:
+        async with readonly() as conn:
+            await _actor_on_card(conn, card_key)
+            return {
+                "comments": await comments(conn, card_ref=card_key, limit=limit)
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
 async def flag_card(
     card_key: str,
     set: dict | None = None,
@@ -717,7 +749,7 @@ async def request_merge(card_key: str) -> dict[str, object]:
     return _boundary("request_merge", "M2")
 
 
-#: docs/06's table, all 22 rows in the doc's order: 18 act, 4 declare a boundary.
+#: docs/06's table, all 23 rows in the doc's order: 19 act, 4 declare a boundary.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
@@ -732,6 +764,7 @@ TOOLS: list[Callable[..., object]] = [
     complete_attempt,
     post_debrief,
     add_comment,
+    get_comments,
     flag_card,
     unlink_card,
     create_subtask,

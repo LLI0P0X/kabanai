@@ -270,3 +270,21 @@ async def open_ids(conn, card_ids: list[str]) -> list[str]:
         return []
     stmt = select(CARDS.c.id).where((CARDS.c.id.in_(card_ids)) & (CARDS.c.stage != "done"))
     return [hit[0] for hit in await conn.execute(stmt)]
+
+
+async def comments_for_card(conn, card_id: str) -> list:
+    """Comment events for one card, newest first (docs/06 `get_comments`).
+
+    A comment is an event row (03-notes): ``type='comment.added'``, payload
+    ``{text}``. The read is scoped to one card's comments and ordered by
+    ``events.id`` descending, so the newest comment comes first. The SQL
+    lives here (docs/09: repo.py owns the SQL); the guard and the projection
+    live in the service.
+    """
+    stmt = (
+        select(EVENTS_TABLE)
+        .where(EVENTS_TABLE.c.type == "comment.added")
+        .where(EVENTS_TABLE.c.card_id == card_id)
+        .order_by(EVENTS_TABLE.c.id.desc())
+    )
+    return list(await conn.execute(stmt))
