@@ -341,9 +341,25 @@ def test_one_ask_answers_one_body_at_both_doors(played, call) -> None:
     call the one service function and neither builds a body of its own. The
     column the success body claims is the column stored, read back through
     the door's raw view.
+
+    The success ask leaves a flag already on the card in place — a second flag
+    is raised first, then `risk` is asked — so the two bodies cannot coincide
+    by accident: a body built from what the caller typed would carry only
+    `risk`, while the row the service returned carries both. That is the
+    review's mutation proof (FINDING 1) — the ask-derived body
+    `{"flags": dict(args.set or [])}` left this test green while the one
+    success ask named the only flag on the card, and the prior flag is what
+    makes the comparison pin the body to the row, not to the ask.
     """
 
     worker = _agent(call, "flag-alike", 2)
+
+    # Raise a second flag first, so the success ask below leaves a flag already
+    # on the card in place and an ask-derived body cannot coincide with the row's.
+    code, _prior, err = call(
+        ["card", "flag", "KBN-1", "--actor", "flag-alike", "--set", "suggest_split=true"]
+    )
+    assert code == 0, f"the board refused the prior flag the check depends on: {err}"
 
     code, terminal, err = call(
         ["card", "flag", "KBN-1", "--actor", "flag-alike", "--set", "risk=high"]
