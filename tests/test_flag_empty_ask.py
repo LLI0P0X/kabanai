@@ -10,7 +10,8 @@ this one's code): the ask is `MALFORMED_ARGUMENT`, the flag side of the empty
 edit the `update_card` case already refuses — an ask that named nothing to
 change changes nothing, and the feed is the record of what changed.
 
-One test per acceptance item this file verifies:
+One test per acceptance item this file verifies, plus the ordering walk the
+review's first finding owed inside `empty-ask-refused`:
 
 * **empty-ask-refused** — the ask typed at the terminal with neither `--set`
   nor `--clear`, and the door's same ask with the arguments omitted and with
@@ -24,6 +25,14 @@ One test per acceptance item this file verifies:
   (cards/repo.py), so an unchanged row is the proof no column write ran; the
   `events show` feed carries the copy of every fact, so its equality is the
   proof no `card.flagged` row was published;
+* **empty-ask-refused, the ordering clause** — on a card whose `flags` column
+  does not parse, the empty ask answers `MALFORMED_ARGUMENT` and the named
+  ask on the same column keeps `MALFORMED_COLUMN`: the empty ask reads no
+  board state, so the parse guard never runs for it, and the docs row now
+  says so in one sentence (docs/06 `flag_card`). The damage is planted as
+  stored text past every verb of this board, the way
+  `tests/test_column_consult_guard.py` sets; both refusals are walked at both
+  doors, and neither leaves a feed row or writes over the damage;
 * **one-guard-at-the-service** — the refusal lives in `cards.service.flag`:
   the structural half reads the three trees (the KBN-69 precedent), because
   equal bodies alone cannot locate a guard — two door-side checks could answer
@@ -55,7 +64,9 @@ import json
 from pathlib import Path
 
 import httpx2
+import sqlalchemy as sa
 from kabanai.core.config import resolve_system_settings
+from kabanai.core.db import transaction
 from kabanai.mcp import Door
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -122,6 +133,23 @@ def _feed(call) -> list:
     assert code == 0, f"the board refused its own feed: {err}"
     assert rows, "the fixture board carries no feed to compare"
     return list(rows)
+
+
+#: Damage written straight at the column, past every verb of this board (the
+#: precedent `tests/test_column_consult_guard.py` set): a bare word parses as
+#: neither the JSON docs/03 declares for `flags` nor anything else, and
+#: parsing as neither is the whole of the damage.
+_DAMAGE_FLAGS = sa.text("update cards set flags = :value where id = :card")
+
+
+def _poison_flags(card_id: str) -> None:
+    """Write damaged text into the card's `flags`, past every verb of this board."""
+
+    async def write() -> None:
+        async with transaction() as conn:
+            await conn.execute(_DAMAGE_FLAGS, {"value": "needs_human", "card": card_id})
+
+    asyncio.run(write())
 
 
 def _function(path: Path, name: str) -> ast.AsyncFunctionDef:
@@ -245,3 +273,61 @@ def test_the_guard_lives_in_the_service_and_neither_transport_holds_a_check(play
     assert at_terminal == at_door, (
         f"the two doors refused one ask differently: door={at_door} terminal={at_terminal}"
     )
+
+
+def test_on_a_damaged_column_the_empty_ask_answers_before_the_parse_guard(played, call) -> None:
+    """Acceptance `empty-ask-refused`, the ordering clause the review named.
+
+    docs/06 `flag_card` now states which refusal answers when one card could
+    trigger both: the empty ask first, because it reads no board state — the
+    argument is refused where it is read — so the damaged column is never
+    consulted for an ask that named nothing, while a named ask on the same
+    column keeps the `MALFORMED_COLUMN` answer the row states first. The
+    damage is planted as stored text past every verb of this board, the way
+    `tests/test_column_consult_guard.py` sets, and both refusals are walked
+    at both doors: equal bodies, no feed row, and the damaged text still
+    stored — a refusal that had written would have replaced it with parsable
+    JSON, and the compact read would have answered.
+    """
+
+    human = str(played["tokens"]["kaban"])
+    card_id = str(_raw(human, "KBN-1")["id"])
+    _poison_flags(card_id)
+    feed = _feed(call)
+
+    # The empty ask on the damaged column: the refusal that reads no board
+    # state answers, at both doors, with one body.
+    code, _body, err = call(["card", "flag", "KBN-1", "--actor", "llipox"])
+    assert code == 1, f"the terminal answered success for an ask that named nothing: {_body}"
+    at_terminal = _terminal_error(err)
+    assert at_terminal["code"] == "MALFORMED_ARGUMENT", (
+        f"the empty ask answered the parse guard instead of its own refusal: {at_terminal}"
+    )
+    at_door = _door_error(_call(human, "flag_card", {"card_key": "KBN-1"}))
+    assert at_door == at_terminal, (
+        f"the two doors refused the empty ask on the damage differently: "
+        f"door={at_door} terminal={at_terminal}"
+    )
+
+    # The named ask on the SAME damaged column keeps the parse answer, at both
+    # doors: it reaches the column read, and the column refuses it.
+    code, _body, err = call(["card", "flag", "KBN-1", "--actor", "llipox", "--set", "risk=low"])
+    assert code == 1, f"the terminal wrote over a column the board could not read: {_body}"
+    named = _terminal_error(err)
+    assert named["code"] == "MALFORMED_COLUMN", f"the named ask answered another code: {named}"
+    assert named["details"] == {"card": "KBN-1", "column": "flags"}, (
+        f"the refusal does not name the card and the column: {named}"
+    )
+    named_door = _door_error(
+        _call(human, "flag_card", {"card_key": "KBN-1", "set": {"risk": "low"}})
+    )
+    assert named_door == named, (
+        f"the two doors refused the named ask on the damage differently: "
+        f"door={named_door} terminal={named}"
+    )
+
+    # Neither refusal landed: the feed carries no row, and the damaged text is
+    # still the stored text.
+    assert _feed(call) == feed, "a refused flag ask touched the feed"
+    still = _terminal_error(call(["card", "show", "KBN-1"])[2])
+    assert still["code"] == "MALFORMED_COLUMN", f"the damage was written over: {still}"
