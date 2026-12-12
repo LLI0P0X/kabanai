@@ -192,6 +192,29 @@ def _shape_refusal(column: str, value: Any, why: str) -> Rejected:
     )
 
 
+def _empty_value_refusal(column: str, value: Any, index: int, key: str) -> Rejected:
+    """The docs/06 `MALFORMED_ARGUMENT` service case for an empty required value.
+
+    Since KBN-51: a required key's value that is the empty string is refused
+    here, naming the column, the item's position and the key, so the caller
+    knows which flag to retype. The `details` carry `index` and `key` beside
+    the usual `field`, `expected` and `received`.
+    """
+
+    return reject(
+        MALFORMED_ARGUMENT,
+        f"the {column} of a card is carried as JSON text, and this one holds "
+        f"an item at position {index} whose '{key}' is an empty string",
+        details={
+            "field": column,
+            "expected": LIST_COLUMNS[column]["expected"],
+            "received": value,
+            "index": index,
+            "key": key,
+        },
+    )
+
+
 def require_list_shape(column: str, value: Any) -> None:
     """One list column's docs/03 grammar, read before anything of the write lands.
 
@@ -209,6 +232,11 @@ def require_list_shape(column: str, value: Any) -> None:
     shaped list answers the same way from either path — and `details.received`
     is the stored text in both cases, which is what makes the two answers the
     same body rather than two wordings.
+
+    Since KBN-51, a required value that is the empty string is also refused
+    here: the keys a read needs to name an item must hold a non-empty string,
+    because an empty one makes the item impossible to name in the
+    `review_queue` gate's reported map.
     """
 
     shape = LIST_COLUMNS[column]
@@ -220,7 +248,7 @@ def require_list_shape(column: str, value: Any) -> None:
         raise _shape_refusal(column, value, "is not JSON text at all") from exc
     if not isinstance(parsed, list):
         raise _shape_refusal(column, value, "parses to something other than an array")
-    for item in parsed:
+    for i, item in enumerate(parsed):
         if not isinstance(item, shape["item"]):
             kind = "a string" if shape["item"] is str else "an object"
             raise _shape_refusal(column, value, f"holds an item that is not {kind}")
@@ -229,6 +257,10 @@ def require_list_shape(column: str, value: Any) -> None:
             raise _shape_refusal(
                 column, value, f"holds an item missing {', '.join(missing)}"
             )
+        for key in shape["keys"]:
+            val = item.get(key)
+            if isinstance(val, str) and val == "":
+                raise _empty_value_refusal(column, value, i, key)
 
 
 # `parse_column` lives in `.columns` now (KBN-50): the repo's own label scan has
