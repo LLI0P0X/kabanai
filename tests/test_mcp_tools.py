@@ -37,7 +37,7 @@ from kabanai.modules.cards.service import find_card, list_rows, payload, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-#: docs/06's whole table, in the doc's own order: the 18 tools M1 builds and the
+#: docs/06's whole table, in the doc's own order: the 19 tools M1 builds and the
 #: four declared boundaries KBN-7 installs beside them, so a client discovers the
 #: gap instead of guessing that a missing tool is a bug.
 DOCS06_TABLE = [
@@ -54,6 +54,7 @@ DOCS06_TABLE = [
     "complete_attempt",
     "post_debrief",
     "add_comment",
+    "get_comments",
     "flag_card",
     "unlink_card",
     "create_subtask",
