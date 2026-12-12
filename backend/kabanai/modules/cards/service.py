@@ -635,11 +635,42 @@ async def flag(
     answers, and it writes nothing: no `flags` column, no `card.flagged` row and no
     `updated_at` bump. Reading the damage as *no flags set* would let the ask
     overwrite a value the board could not read, which docs/06 refuses everywhere.
+
+    An ask that names no key at all is refused `MALFORMED_ARGUMENT` before any of
+    the guards below run (docs/06 06-conventions, KBN-71): it asked for a flag
+    change and named nothing to change, the flag side of the empty edit the
+    `update_card` case refuses, and answering it with success would write the
+    column's text back as it stands beside a `card.flagged` row listing no flags
+    and the `updated_at` bump `write_fields` always writes — an audit row claiming
+    a change that did not happen. Like the parse guard it sits here rather than at
+    a door, so neither transport holds a check of its own and both doors answer one
+    body; `blocked_by` is a key the ask can name, so the guard reads the ask before
+    the pop below and an ask carrying `blocked_by` alone stays a link write.
     """
 
     card = await find_card(conn, card_ref)
     wanted = dict(set or {})
     drop = list(clear or [])
+    # An ask that names no key named nothing to change, and the only other answer
+    # was success: the column's text written back as it stands, a `card.flagged`
+    # row listing no flags, and the `updated_at` bump `write_fields` always writes
+    # — an audit row claiming a change that did not happen (docs/06
+    # `MALFORMED_ARGUMENT`, service case, the flag side of the empty edit KBN-45
+    # refused). The guard reads the ask before the `blocked_by` pop below, because
+    # that key is a key the ask can name: an ask carrying it alone is a link
+    # write, not an empty ask. `details` carry the ask as received, normalized to
+    # what this call reads, so an omitted argument and an empty one answer one
+    # body at the two doors; `legal` carries the keys the caller can choose from.
+    # Nothing below this line runs, so the transaction commits no column, no
+    # event and no bump.
+    if not wanted and not drop:
+        raise reject(
+            MALFORMED_ARGUMENT,
+            f"the flag ask named no key, so there is nothing to flag; legal keys are "
+            f"{sorted(FLAG_VALUE_KEYS)} (`blocked_by` names a card and is stored as a link)",
+            legal=sorted(FLAG_VALUE_KEYS),
+            details={"set": wanted, "clear": drop},
+        )
     blocked_by = wanted.pop("blocked_by", None)
     unknown = sorted({*wanted, *drop} - FLAG_KEYS)
     if unknown:
