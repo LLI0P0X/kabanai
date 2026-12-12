@@ -35,8 +35,10 @@ import json
 
 import httpx2
 import sqlalchemy as sa
+from fastapi.testclient import TestClient
 from kabanai.core.config import resolve_system_settings
 from kabanai.core.db import transaction
+from kabanai.main import create_app
 from kabanai.mcp import Door
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -243,11 +245,15 @@ def test_the_read_is_scoped_and_guarded(played, call) -> None:
 
     human = str(played["tokens"]["kaban"])
 
-    # Write a comment on KBN-1 (project kaban).
+    # Write two comments on KBN-1 (project kaban). The older one will be damaged.
     code, _body, err = call(
-        ["card", "comment", "KBN-1", "--actor", "llipox", "--text", "a ruling in kaban"]
+        ["card", "comment", "KBN-1", "--actor", "llipox", "--text", "older ruling"]
     )
-    assert code == 0, f"the terminal refused the comment: {err}"
+    assert code == 0, f"the terminal refused the first comment: {err}"
+    code, _body, err = call(
+        ["card", "comment", "KBN-1", "--actor", "llipox", "--text", "newer ruling"]
+    )
+    assert code == 0, f"the terminal refused the second comment: {err}"
 
     # Scoping: KBN-2 is in a different project (kild), so it should have no comments.
     # But first, let's add a card to the kild project to test scoping.
@@ -279,8 +285,10 @@ def test_the_read_is_scoped_and_guarded(played, call) -> None:
         f"the read leaked comments from another project: {at_door}"
     )
 
-    # Now plant damage in KBN-1's comment payload.
-    event_id = _event_id_for_comment(call, "KBN-1", "a ruling in kaban")
+    # Now plant damage in the OLDER comment's payload. This pins the guard-before-cut
+    # clause: with --limit 1, the cut would keep only the newer (undamaged) comment,
+    # but the guard must run over every row before the cut, so it still refuses.
+    event_id = _event_id_for_comment(call, "KBN-1", "older ruling")
     _poison_comment_payload(event_id)
 
     # Read the comments through the terminal — should refuse with MALFORMED_COLUMN.
@@ -306,9 +314,77 @@ def test_the_read_is_scoped_and_guarded(played, call) -> None:
     )
 
     # The limit should not hide the damage: even with --limit 1, the guard runs first.
+    # This is the pin for the guard-before-cut clause: the cut would keep only the
+    # newer (undamaged) comment, but the guard runs over every row before the cut.
     code, _body, err = call(["card", "comments", "KBN-1", "--limit", "1"])
     assert code == 1, "the limit hid the damage"
     limited_error = _terminal_error(err)
     assert limited_error == at_terminal, (
         f"the limit changed the refusal:\n{limited_error}\n{at_terminal}"
     )
+
+
+def _rest_served() -> TestClient:
+    """A TestClient over its own server instance, so its door is its own too."""
+
+    application, _door = create_app()
+    return TestClient(application)
+
+
+def _rest_bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_the_rest_door_answers_the_same_body_and_refuses_alike(played, call) -> None:
+    """Acceptance `the-ruling-is-readable` at the third door: REST.
+
+    The terminal and the MCP door are pinned above. This test walks the REST
+    surface route by route: read a comment through REST, compare the body
+    verbatim with the terminal's, and prove the refusal at this door too
+    (a token scoped to another project answers SCOPE_DENIED, never a leak).
+    """
+
+    human_token = str(played["tokens"]["kaban"])
+    kild_token = str(played["tokens"]["kild"])
+
+    # Write a comment through the terminal.
+    code, _body, err = call(
+        ["card", "comment", "KBN-1", "--actor", "llipox", "--text", "a ruling for REST"]
+    )
+    assert code == 0, f"the terminal refused the comment: {err}"
+
+    # Read the comments through the terminal.
+    code, terminal_comments, err = call(["card", "comments", "KBN-1"])
+    assert code == 0, f"the terminal refused the read: {err}"
+
+    # Read the comments through REST.
+    with _rest_served() as client:
+        rest_response = client.get(
+            "/cards/KBN-1/comments", headers=_rest_bearer(human_token)
+        )
+        assert rest_response.status_code == 200, (
+            f"REST refused the read: {rest_response.status_code} {rest_response.text}"
+        )
+        rest_comments = rest_response.json()
+
+    # Compare the bodies verbatim: the terminal and REST should agree.
+    assert terminal_comments == rest_comments, (
+        f"the two doors do not answer one ask alike:\n"
+        f"terminal={terminal_comments}\n"
+        f"rest={rest_comments}"
+    )
+
+    # Prove the refusal at the REST door: a token scoped to another project
+    # should answer SCOPE_DENIED, never a leak.
+    with _rest_served() as client:
+        scoped_response = client.get(
+            "/cards/KBN-1/comments", headers=_rest_bearer(kild_token)
+        )
+        assert scoped_response.status_code == 403, (
+            f"REST did not refuse the scoped token: {scoped_response.status_code}"
+        )
+        scoped_body = scoped_response.json()
+        assert "error" in scoped_body, f"the refusal is not a body: {scoped_body}"
+        assert scoped_body["error"]["code"] == "SCOPE_DENIED", (
+            f"the refusal is not SCOPE_DENIED: {scoped_body}"
+        )
