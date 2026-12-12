@@ -61,7 +61,7 @@ from kabanai.cli import main
 from kabanai.core.config import resolve_system_settings
 from kabanai.mcp import Door
 from kabanai.modules.cards.models import FLAG_KEYS
-from kabanai.modules.cards.repo import distinct_labels
+from kabanai.modules.cards.repo import distinct_labels, list_cards
 from kabanai.modules.cards.service import list_rows, list_stage
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -809,9 +809,27 @@ def test_no_listing_signature_carries_an_unscoped_default(board) -> None:
 
     The gate that enforces this is `uv run pyright`: with no default on the project
     parameter, any call that omits it is a type error, and the suite's own calls all
-    name one. This test is the belt under that gate — the three signatures docs/06's
-    `list_cards` read depends on, read from `inspect`, so a default restored later is
-    caught by the pytest gate too, and the wide scan is not reachable again quietly.
+    name one. This test is the belt under that gate — the signatures the
+    `09-server-internals` bullet of docs/09 names, read from `inspect`, so a default
+    restored later is caught by the pytest gate too, and the wide scan is not
+    reachable again quietly.
+
+    The belt covered three of the bullet's four functions until KBN-57: the fourth,
+    `cards.repo.list_cards`, is pinned here with the same two assertions. pyright
+    cannot cover that omission on its own — a default is what makes an argument
+    omittable, so restoring one leaves every call site type-correct and the checker
+    silent, which is exactly what the belt exists for.
+
+    How the belt names its targets is KBN-57's recorded decision (its A2): the four
+    names are listed by hand, beside the docs/09 sentence they pin. The alternative —
+    the belt reading the names out of the docs/09 bullet itself, so a doc that later
+    adds a fifth scan read cannot leave it behind by omission — was weighed and not
+    built, as the wider reading: it would couple a pytest check to the bullet's
+    prose, where a rewording breaks the test for the wrong reason, and a rewording
+    that hides a name from whatever reads the bullet recreates the omission it was
+    meant to prevent. A fifth scan read named in the docs is a docs change with its
+    own card, and extending this list by hand is the visible half of that card. A
+    repository-wide signature scanner is further still and was never what was owed.
     """
 
     for fn in (list_rows, list_stage):
@@ -829,4 +847,11 @@ def test_no_listing_signature_carries_an_unscoped_default(board) -> None:
     )
     assert labels.annotation in (str, "str"), (
         f"`distinct_labels` takes something that may be no project at all: {labels.annotation!r}"
+    )
+    listing = inspect.signature(list_cards).parameters["project_id"]
+    assert listing.default is inspect.Parameter.empty, (
+        f"`list_cards` can be asked unscoped again: {listing.default!r}"
+    )
+    assert listing.annotation in (str, "str"), (
+        f"`list_cards` takes something that may be no project at all: {listing.annotation!r}"
     )
