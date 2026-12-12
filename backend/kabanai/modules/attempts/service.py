@@ -422,7 +422,9 @@ def _require_object(column: str, reported: Any) -> None:
 
 async def _settle_close(conn, *, card: CardRow, producer_id: str) -> None:
     """The two facts **every** close the holder files itself settles (docs/05 "The close
-    ends the working state"), in one call rather than a sentence apiece.
+    ends the working state"), in one call rather than a sentence apiece. The hand
+    `release` settles the same two facts through this same call (docs/05, beside its
+    moment 2), so no path that ends an attempt holds a second copy of the guard.
 
     Written in the caller's transaction beside the row change and its publish, through the
     owning modules' writers and nothing else (one write path): `set_assignee` is the cards
@@ -820,8 +822,11 @@ async def release(
     reason: str,
 ) -> AttemptRow:
     """A human releases a live lease by hand: `abandoned`, audited, and still
-    counted as a failure (docs/03-notes). The card returns to `ready` and the
-    assignee mirror is cleared; agents have no such power.
+    counted as a failure (docs/03-notes). The card returns to `ready`, the
+    assignee mirror is cleared, and the producer settles through the same
+    `_settle_close` the two closes call (docs/05 "The close ends the working
+    state", beside its moment 2): `idle` unless it holds a lease that is still
+    live on a card other than the released one. Agents have no such power.
     """
 
     attempt = await find_attempt(conn, attempt_ref)
@@ -852,10 +857,11 @@ async def release(
             to_stage="ready",
             reason=f"lease released by hand: {reason}",
         )
-    await set_assignee(conn, card_id=card.id, actor_id=None)
-    producer_level = await level_of(conn, project_id=card.project_id, actor_id=attempt.actor_id)
-    if producer_level is not None:
-        await set_status(conn, project_id=card.project_id, actor_id=attempt.actor_id, status="idle")
+    # The settle every path that ends an attempt makes (docs/05 "The close ends the
+    # working state", and the hand `release` sentence beside its moment 2): the one
+    # function the two closes call, so the release asks the liveness question like
+    # they do and the paths cannot disagree about a lease that is still live.
+    await _settle_close(conn, card=card, producer_id=attempt.actor_id)
     return await find_attempt(conn, attempt.id)
 
 
