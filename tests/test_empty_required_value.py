@@ -11,16 +11,27 @@ empty declaration can never be reported ok, the card can never enter
 `review_queue`, and the refusal it answers names `not_ok` with a bare empty
 string the caller cannot act on or locate.
 
-What this file pins, in the order the card's acceptance items name it:
+What this file pins:
 
 * **`empty-required-refused`** — an empty value for a required key is refused
   at both doors with one body, naming the column, the item position and the
-  key;
+  key: at the update door (terminal and MCP, compared to each other) and at
+  the create side, where the refusal also leaves the card number unconsumed;
 * **`optional-may-stay-empty`** — an absent or empty optional value still
   lands, so the guard refuses emptiness only where a read would lose the
-  item;
-* **`gate-keeps-its-guard`** — the `review_queue` gate still drops an empty
-  reported command; no assertion there is loosened to make this card pass.
+  item.
+
+The third acceptance item, **`gate-keeps-its-guard`**, is answered without a
+test in this file: the `review_queue` gate is left untouched and the whole
+suite stays green, which is what the item asks ("no assertion there is
+loosened"). A test that walked the gate over a planted empty declaration would
+enshrine the refusal that state answers today — `ILLEGAL_MOVE` carrying
+`details.not_ok` `[""]`, a bare empty string the caller cannot act on or
+locate — the very answer this card's docs notes say must not stand, and no
+test asserting a better refusal is writable without changing the gate the item
+forbids touching. The planted row is therefore left unexercised, the docs
+note's conditional stays open, and both stored-damage routes are measured and
+recorded in the KBN-51 card comment instead of pinned here.
 
 The walk is the proof: type the ask at the terminal that builds the empty
 value, read the refusal back, and read the board to prove nothing landed —
