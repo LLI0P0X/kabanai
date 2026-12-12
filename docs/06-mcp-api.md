@@ -185,10 +185,18 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
   handed a value it cannot bind, or the column would hold text the next read
   cannot parse — and that render indexes those very keys while measuring
   `limits.card_payload_tokens`, so an item missing one crashes the reading of a
-  card this door had just accepted. Its `details` carry `field` (which column
+  card this door had just accepted. And a required value that is the empty
+  string is refused too (docs/03, KBN-51): the keys a read needs to name an
+  item — `id` and `text` for `acceptance`, `cmd` for `verification`, `path` for
+  `context_pointers` — are required to hold a non-empty string, because an
+  empty one makes the item impossible to name in the `review_queue` gate's
+  reported map. Optional values (`verify`, `note`) stay allowed to be absent
+  or empty. Its `details` carry `field` (which column
   was sent), `expected` (the shape docs/03 gives it) and `received` (what the
-  caller sent); `legal` stays out, since the field is named right and only its
-  value is wrong. The service reads this grammar and no transport does, because
+  caller sent); for the empty-value case they also carry `index` (the item's
+  position) and `key` (which required key is empty), so the caller knows which
+  flag to retype; `legal` stays out, since the field is named right and only
+  its value is wrong. The service reads this grammar and no transport does, because
   both doors hand the same dict to `cards.service.update` — one guard below both
   doors, the rule that same row already states for the level checks. Answering
   the empty edit with success would write a `card.updated`

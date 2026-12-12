@@ -321,3 +321,12 @@ CREATE INDEX idx_links_to       ON card_links (to_card, type);
   asymmetry, and it is a fact about stored data rather than a defect to smooth
   over: entries written before this rule keep their bytes, a field ending in a
   lone backslash included, and no verb of this build repairs one.
+- **A required value is a non-empty string.** The four list columns carry
+  objects with named fields, and the keys a read needs to name an item —
+  `id` and `text` for `acceptance`, `cmd` for `verification`, `path` for
+  `context_pointers` — are required: an item whose value for one of them is
+  the empty string is refused `MALFORMED_ARGUMENT` at the write, naming the
+  column, the item's position and the key, so the caller knows which flag to
+  retype. Optional values (`verify`, `note`) stay allowed to be absent or
+  empty. `labels` carries bare strings and has no required keys, so the rule
+  does not reach it.
