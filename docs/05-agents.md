@@ -121,9 +121,9 @@ window is not a stranded card, and no path re-opens the claim inside it.
 ### The close ends the working state
 
 A lease has one ending that is not the sweep's: its holder closes the attempt with its
-own report from moment 2 above — by `complete_attempt`, or by `post_debrief`. At the
-completion close two things settle, and they settle with the close itself, never in a
-later pass:
+own report from moment 2 above — by `complete_attempt`, or by `post_debrief`. **Every**
+close the holder files itself settles two things, and they settle with the close itself,
+never in a later pass:
 
 - **when an attempt closes, the actor that produced it is no longer working unless it
   holds a lease that is still live**, on a card other than this one;
@@ -137,15 +137,18 @@ held `working` on it would strand the registry on a lease about to be taken away
 actor whose only other lease is dead goes `idle` at the close, and the sweep still owns
 its `offline` later.
 
-The close moves no stage (02-rules leaves stage moves to their own rules), so a card may
-legitimately sit `in_progress` with no assignee between this close and the move that
-follows. And only agents carry a status (03): a human's close settles the mirror and
-nothing in the registry.
+The completion close moves no stage (02-rules leaves stage moves to their own rules), so
+a card may legitimately sit `in_progress` with no assignee between that close and the
+move that follows. The debrief close moves the card, but by `failure_class` and not by
+the settle (02-routing): the routing's move is the routing's, and the settle runs beside
+it in the same transaction, so the card stops naming its producer whatever stage the
+routing sent it to. And only agents carry a status (03): a human's close settles the
+mirror and nothing in the registry.
 
-The rule is stated for the completion close. A debrief close (`post_debrief`) ends the
-lease too and routes the card by `failure_class` (02-routing), and it does not settle
-these two facts: the producer is left `working` and the card keeps naming it as its
-assignee. That gap is a named hole, not a rule; nothing in this section covers it.
+Nothing waits for the sweep to finish either job. The sweep selects rows whose `status`
+is still `leased`, and a row the holder's own report closed is no longer `leased`, so an
+actor that filed its own debrief would otherwise be left `working` on a card that still
+named it as assignee — these two facts settle at the close or not at all.
 
 ## Attempt budgets (repeat)
 
