@@ -270,13 +270,15 @@ def test_a_flag_onto_an_unreadable_flags_column_refuses_by_name(played, call) ->
     would have stored the asked flag over a value the board could not read, the
     one fallback this doc forbids everywhere else.
 
-    The card's own acceptance names this ask at two doors. There is one write
-    door for it: the CLI grammar has no flag sibling (`card` parses add, update,
-    show, move, list, comment and next only) and the REST surface is read-only at
-    M1, so what is compared here is the door's flag refusal against the terminal's
-    refusal of **the same damaged column** through the same service call. Equal
-    bodies are the evidence that the guard sits in `cards.service` and that a door
-    this board grows later answers the same body without writing a line.
+    The card's own acceptance names this ask at two doors, and KBN-55 gave the
+    terminal its flag sibling (`kabanai card flag`; 04-flags names its grammar,
+    and `tests/test_card_flag_verb.py` pins that door's refusal of this same
+    damage). What is compared here is unchanged and stands on its own: the
+    door's flag refusal against the terminal's refusal of **the same damaged
+    column** through the board's own read — the compact `card show` parses
+    `flags` through the same `parse_column` the guard uses. Equal bodies are
+    the evidence that the guard sits in `cards.service` and that a door this
+    board grows answers the same body without writing a line.
     """
 
     human = str(played["tokens"]["kaban"])
