@@ -59,6 +59,9 @@ from .modules.cards.service import (
     create as create_card,
 )
 from .modules.cards.service import (
+    flag as flag_card,
+)
+from .modules.cards.service import (
     move as move_card,
 )
 from .modules.cards.service import (
@@ -262,6 +265,31 @@ def _json_object(text: str) -> dict:
     return loaded
 
 
+def _flag_entry(text: str) -> tuple[str, object]:
+    """Cut one `--set NAME=VALUE` entry into the pair the service receives (docs/04).
+
+    The split is grammar, not rule: an entry with no `=` is not an ask the
+    service can receive — the verb builds its `set` dict out of these pairs —
+    so argparse answers it with usage text on stderr and exit 2, the same
+    answer `card next` gives for a missing `--project`, and never a code of
+    docs/06. Everything past the first `=` is the value, and the terminal
+    converts spelling only: `true` and `false` become booleans, every other
+    value travels as text. An unknown key, a non-boolean, a `risk` outside the
+    three levels therefore reaches `cards.service.flag` exactly as the caller
+    typed it and is refused by the service, whose body is the answer — this
+    function holds no key list and checks nothing.
+    """
+
+    name, sep, value = text.partition("=")
+    if not sep:
+        raise argparse.ArgumentTypeError(f"the value must be NAME=VALUE, not {text!r}")
+    if value == "true":
+        return name, True
+    if value == "false":
+        return name, False
+    return name, value
+
+
 class _Parser:
     def __init__(self) -> None:
         self.top = argparse.ArgumentParser(
@@ -374,6 +402,22 @@ class _Parser:
         say.add_argument("key")
         say.add_argument("--actor", required=True)
         say.add_argument("--text", required=True)
+        flg = self.group("card").add_parser("flag")
+        flg.add_argument("key")
+        flg.add_argument("--actor", required=True)
+        flg.add_argument(
+            "--set",
+            action="append",
+            metavar="NAME=VALUE",
+            type=_flag_entry,
+            help="set one flag; true/false become booleans, every other value travels as text",
+        )
+        flg.add_argument(
+            "--clear",
+            action="append",
+            metavar="NAME",
+            help="clear one flag; clearing needs_human is a human move, the service refuses",
+        )
         nxt = self.group("card").add_parser("next")
         nxt.add_argument("--project", required=True)
         nxt.add_argument("--actor", required=True)
@@ -647,6 +691,30 @@ async def _card_comment(conn, args: argparse.Namespace) -> object:
     return {"key": row.key, "comment": "added"}
 
 
+async def _card_flag(conn, args: argparse.Namespace) -> object:
+    """The terminal sibling of `flag_card` (docs/06): one service call, one body.
+
+    The verb resolves the actor, converts the typed spellings and nothing else
+    (docs/04 *Flags*), and calls `cards.service.flag` exactly once — the key
+    vocabulary, the boolean and `risk` checks, the human-only clearing of
+    `needs_human`, the damaged-column guard and the `blocked_by` routing to the
+    link writer all live in that one call, so this transport holds **no rule of
+    its own** and cannot grow a second guard for one column. The answer is the
+    door's body — `{key, flags}`, built the same way from the same row — so the
+    two doors can be compared verbatim; a refusal reaches stderr with the same
+    code, the same `legal` and the same `details` the door renders.
+    """
+
+    card = await flag_card(
+        conn,
+        card_ref=args.key,
+        actor_id=(await actor_of(conn, args.actor)).id,
+        set=dict(args.set or []),
+        clear=list(args.clear or []),
+    )
+    return {"key": card.key, "flags": json.loads(card.flags)}
+
+
 async def _card_list(conn, args: argparse.Namespace) -> object:
     return await list_rows(
         conn,
@@ -868,6 +936,7 @@ VERBS: dict[tuple[str, str], Callable] = {
     ("card", "show"): _card_show,
     ("card", "move"): _card_move,
     ("card", "comment"): _card_comment,
+    ("card", "flag"): _card_flag,
     ("card", "list"): _card_list,
     ("card", "next"): _card_next,
     ("attempt", "claim"): _attempt_claim,
