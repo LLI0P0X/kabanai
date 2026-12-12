@@ -420,6 +420,46 @@ def _require_object(column: str, reported: Any) -> None:
         )
 
 
+async def _settle_close(conn, *, card: CardRow, producer_id: str) -> None:
+    """The two facts **every** close the holder files itself settles (docs/05 "The close
+    ends the working state"), in one call rather than a sentence apiece.
+
+    Written in the caller's transaction beside the row change and its publish, through the
+    owning modules' writers and nothing else (one write path): `set_assignee` is the cards
+    module's own writer for the mirror — the same sanctioned service-to-service call
+    `release` and the sweep make — and `set_status` is the only thing in this build that
+    writes `agents.status`, audited by its own `agent.status_changed` (owner: actors), so
+    this module publishes no status event itself.
+
+    The guard is claim's and release's: `level_of` answers `None` for a human, and
+    `set_status` would answer `UNKNOWN_ACTOR` ("only agents carry a status"), so a human
+    closing its own walk leaves the registry untouched.
+
+    The liveness test is the board's one predicate — `live_for`, the same filter the
+    pickup capacity gate and `whoami` read, never a re-typed `dead_leases` variant — and
+    it asks for a live lease on a card **other than this one**: since KBN-66 a row can sit
+    `leased` with a dead stamp, and holding an actor `working` on such a row would strand
+    the registry on a lease the sweep is about to take away, so an actor whose only other
+    lease is dead goes `idle` now and the sweep still owns its `offline` later.
+
+    What the settle does **not** do: move the card's stage (the completion close moves
+    none, and the debrief close's move is the routing's, 02-routing), and touch
+    `last_seen_at` (the heartbeat owns that column).
+    """
+
+    await set_assignee(conn, card_id=card.id, actor_id=None)
+    producer_level = await level_of(conn, project_id=card.project_id, actor_id=producer_id)
+    if producer_level is not None:
+        still_held = await live_for(conn, actor_id=producer_id)
+        if not any(row.card_id != card.id for row in still_held):
+            await set_status(
+                conn,
+                project_id=card.project_id,
+                actor_id=producer_id,
+                status="idle",
+            )
+
+
 async def complete(
     conn,
     *,
@@ -584,36 +624,11 @@ async def complete(
         actor_id=attempt.actor_id,
         payload={"outcome": outcome, "card_stage": card.stage},
     )
-    # The close's two settled facts (docs/05 "The close ends the working state"), written
-    # in this same transaction as the row change and the publish above, through the owning
-    # modules' writers and nothing else (one write path): `set_assignee` is the cards
-    # module's own writer for the mirror — the same sanctioned service-to-service call
-    # `release` and the sweep make — and `set_status` is the only thing in this build that
-    # writes `agents.status`, audited by its own `agent.status_changed` (owner: actors), so
-    # this module publishes no status event itself. The guard is claim's and release's:
-    # `level_of` answers `None` for a human, and `set_status` would answer `UNKNOWN_ACTOR`
-    # ("only agents carry a status"), so a human closing its own walk leaves the registry
-    # untouched. The liveness test is the board's one predicate — `live_for`, the same
-    # filter the pickup capacity gate and `whoami` read, never a re-typed `dead_leases`
-    # variant — and it asks for a live lease on a card **other than this one**: since
-    # KBN-66 a row can sit `leased` with a dead stamp, and holding an actor `working` on
-    # such a row would strand the registry on a lease the sweep is about to take away, so
-    # an actor whose only other lease is dead goes `idle` now and the sweep still owns its
-    # `offline` later. What the close does **not** do: move the card's stage (that is the
-    # actor's `move_stage`, with housekeeping as the backstop — an `in_progress` card with
-    # no assignee between this close and that move is legitimate), and touch
-    # `last_seen_at` (the heartbeat owns that column).
-    await set_assignee(conn, card_id=card.id, actor_id=None)
-    producer_level = await level_of(conn, project_id=card.project_id, actor_id=attempt.actor_id)
-    if producer_level is not None:
-        still_held = await live_for(conn, actor_id=attempt.actor_id)
-        if not any(row.card_id != card.id for row in still_held):
-            await set_status(
-                conn,
-                project_id=card.project_id,
-                actor_id=attempt.actor_id,
-                status="idle",
-            )
+    # The close's two settled facts (docs/05 "The close ends the working state"), in this
+    # same transaction as the row change and the publish above. One function holds them and
+    # the debrief close calls the same one, so a close cannot settle one fact and skip the
+    # other; what the settle does not do is written in its docstring.
+    await _settle_close(conn, card=card, producer_id=attempt.actor_id)
     return await find_attempt(conn, attempt.id)
 
 
@@ -649,6 +664,15 @@ async def post_debrief(
     human re-debriefing an old row. An agent is not that exception (docs/06 amendment):
     filing a debrief for someone else's attempt would route that card on a failure the
     other session never reported, so it answers `NOT_LEASE_HOLDER`.
+
+    Like every close the holder files itself, this one settles the producer and the card
+    it worked on (docs/05 "The close ends the working state"), through the same function
+    `complete` calls and in this same transaction — so the settle is not a second
+    transaction beside the routing, and nothing waits for the sweep to finish the job:
+    the sweep reads rows still `leased`, and this row is `failed` the moment it closes.
+    The settle changes no part of the routing above it: the destination, the `infra-fix`
+    card and its `blocked_by` link, the `needs_human` flag and the budget bump are the
+    docs/02 table and nothing else.
     """
 
     if failure_class not in FAILURE_CLASSES:
@@ -746,6 +770,12 @@ async def post_debrief(
         failures = await failures_at_level(conn, card_id=card.id, level=level)
         if failures >= settings.escalation.attempt_budget_per_level:
             await raise_level(conn, card_ref=card.id, actor_id=mover, failures=failures)
+    # The settle every close the holder files itself makes (docs/05 "The close ends the
+    # working state"), the same function `complete` calls, in this same transaction as the
+    # close above and the routing beside it. It runs last so the routing keeps the order it
+    # was written in: destination, `infra-fix` and its link, `needs_human`, the budget bump
+    # — the docs/02 table — and then the producer and the mirror settle.
+    await _settle_close(conn, card=card, producer_id=mover)
     return await find_attempt(conn, attempt.id)
 
 
