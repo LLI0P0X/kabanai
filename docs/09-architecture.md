@@ -380,6 +380,22 @@ it, the project read cuts it, and both closed models still refuse an unknown key
   is refused by the service with `MALFORMED_ARGUMENT` and the editable set in
   `legal`, at either door (06-conventions).
 
+- **One flag path, one service call.** `kabanai card flag <key> --actor <name>`
+  is the terminal sibling of the MCP `flag_card` tool (06-tools), and its
+  grammar is named in 04-flags — repeatable `--set NAME=VALUE` and
+  `--clear NAME`, one flag per entry — because a flag is not a field and the
+  map above carries no flag. The verb converts spelling only (`true` and
+  `false` become booleans, every other value travels as text) and holds no
+  rule of its own: it builds the argument and calls `cards.service.flag`, the
+  one writer of the `flags` column, so the human-only clearing of `needs_human`
+  and every refusal — unknown key, non-boolean value, bad `risk`, damaged
+  column — are that service's body verbatim at the terminal, and the success
+  body is the door's body. Its `--clear` clears a **flag**, not one of the list
+  columns above: `card update` still names no `--clear`, the recorded
+  asymmetry stands over both verbs, and `blocked_by` is no exception —
+  `--set blocked_by=<key>` travels through the same call to the link writer
+  (06-tools), because a link is not a flag.
+
 - **A card scan says which project it scans.** `cards.service.list_rows` and
   `list_stage` take a project (name or id, addressed as every other card read
   does) and `cards.repo.list_cards` / `distinct_labels` take a project id, none of

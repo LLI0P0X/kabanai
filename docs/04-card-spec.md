@@ -49,9 +49,35 @@ earn its tokens.
 | `min_level` | int | Claim eligibility. Bumped by escalation (02) |
 | `domain` | text | Routing: `code`, `devops`, `docs`, `research`, `infra`. Executor pools filter by it |
 | `labels` | JSON array | Free-form. Special labels: `risky` (human review required), `spike` (research, no branch needed) |
-| `flags` | JSON | `needs_human` (bool), `risk` (`low|medium|high`, default per project settings) |
+| `flags` | JSON | `needs_human` (bool), `risk` (`low|medium|high`, default per project settings), `suggest_split` (bool) — see below |
 | `branch` | text | Primary branch, set at refinement (07-git) |
 | `links` | derived | `blocked_by` / `parent` / `split_from` / `relates`. Blockers must be `done` to be claimable |
+
+## Flags
+
+`flags` is a JSON object column holding exactly three keys — `needs_human`
+(bool), `risk` (`low|medium|high`) and `suggest_split` (bool). Flags are never
+stages (02-lifecycle): a flagged card stays where it was. `blocked_by` is a
+link, not a flag (06-mcp-api).
+
+Two doors write them, and one service call is the whole of the ask
+(06-mcp-api `flag_card`): the MCP tool, and the terminal verb
+`kabanai card flag <key> --actor <name>`, which takes repeatable
+`--set NAME=VALUE` and `--clear NAME` — **one flag per entry**: each `--set`
+names exactly one key and its value, each `--clear` exactly one key, and an
+entry that tries to carry two flags is not split, it arrives at the service as
+one name and the service answers. An entry with no `=` at all is a grammar
+error, answered by argparse usage text on stderr with exit 2 — the same answer
+`kabanai card next` gives for a missing `--project` — and not a code of
+06-conventions.
+
+The terminal converts spelling only: `true` and `false` become booleans, every
+other value travels as text. It holds **no rule of its own**, so an unknown
+key, a non-boolean value, a `risk` outside the three levels and a damaged
+`flags` column all answer `cards.service.flag` verbatim — the same body the MCP
+door answers — and clearing `needs_human` is a human move at both doors.
+`--set blocked_by=<key>` travels through the same call and is routed to the
+link writer (06-mcp-api); the link has its own undo, `unlink_card`.
 
 ## Acceptance criteria
 
