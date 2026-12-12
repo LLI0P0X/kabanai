@@ -55,3 +55,10 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PIE"]
 
 [tool.pyright]
 pythonVersion = "3.13"
+# `tmp/` holds probes, temp boards and working copies of modules. It is excluded
+# from git (`.gitignore`) and ruff honours that, but pyright does not read
+# `.gitignore` — it walks the directory as it stands. Without this line a
+# scratch `.py` anywhere under `tmp/` turns the gate red for a commit that never
+# touched it. The checked tree is `backend/` and `tests/`; scratch is not part of
+# it, so it is not part of the gate.
+exclude = ["tmp"]
