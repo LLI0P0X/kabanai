@@ -75,11 +75,13 @@ Partly built. M0 — schema, service layer, CLI, REST transports — is merged, 
 its acceptance run is logged in
 [docs/m0-cli-drive-through.md](docs/m0-cli-drive-through.md). M1 (the agent loop
 over MCP) is being worked on this board's own cards: the bearer check, the tool
-set, payload caps, lease expiry and the declared-not-built boundaries have
-landed; the claim-race fix and the MCP door mount have not, so `main` still
-answers nothing at `/mcp`. `uv run pytest -q` reports the tree's state (68
-tests), and ruff and pyright run clean. No web UI, no runner wrapper, no
-translation service.
+set, payload caps, lease expiry, the claim-race fix and the declared-not-built
+boundaries have landed. The door is served too, and you can read that off the
+tree instead of trusting this sentence: `backend/kabanai/main.py` imports `Door`
+from `.mcp`, and `create_app()` appends `_DoorRoute(door.app, door.paths)` as the
+parent router's last route, with `tests/test_mcp_door.py` holding the behavior.
+`uv run pytest -q` is what measures the tree; ruff and pyright run clean. No web
+UI, no runner wrapper, no translation service.
 
 The docs are still the source of truth for intended behavior; where code and
 docs disagree, docs win until they are deliberately amended — and the kinds of
