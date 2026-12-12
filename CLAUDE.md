@@ -97,7 +97,7 @@ lists every English original the Russian directory mirrors, with the SHA-256 of
 the bytes that were translated and the date. A row that stops matching means "a
 `docs-ru-sync` card is owed" — never "translate it yourself". Do not edit that
 manifest to make a check quiet; it belongs to translation cards and to the drift
-machinery that opens them. That machinery has landed, and it is a reader rather
+machinery that prints the line for them. That machinery has landed, and it is a reader rather
 than a gate: `uv run python -m kabanai.tools.doc_drift` reads the manifest and
 the English files and answers for every mirrored original `synced`, `drift` or
 `unrowed`, then names the originals the manifest lists as **not mirrored, on
