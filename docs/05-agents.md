@@ -100,7 +100,12 @@ longest of the three.
    `release` (`attempt release`, a human verb) asks the attempt row's `status` and
    not whether the lease is live, so it still abandons the row, sends the card
    back to `ready` and clears the assignee, and attributes its move to the
-   producer. What the window leaves open is the thing the board most needs from
+   producer. What it settles in the registry is the rule "The close ends the
+   working state" below states for the closes the holder files itself, through
+   the same settle those closes call: the producer goes `idle` unless it holds
+   a lease that is still live on a card other than the released one — so a
+   release here leaves a producer still `working` on another card's live lease.
+   What the window leaves open is the thing the board most needs from
    that worker: it may **close its own attempt or file its own debrief**, and that
    report routes the card (02-routing).
 3. **Swept** — `status='expired'`, and only now the effects above: the auto
@@ -136,6 +141,12 @@ no reason to keep an actor `working` — the lease is the sweep's to bury, and a
 held `working` on it would strand the registry on a lease about to be taken away. An
 actor whose only other lease is dead goes `idle` at the close, and the sweep still owns
 its `offline` later.
+
+A hand `release` is not a close the holder files itself, but it settles the same two
+facts through the same settle: moment 2 above names what it does to the row and the
+card, and this rule is what it does to the registry. One settle behind the two closes
+and the hand release is the point — a duplicated guard is how two writes of one column
+drift.
 
 The completion close moves no stage (02-rules leaves stage moves to their own rules), so
 a card may legitimately sit `in_progress` with no assignee between that close and the
