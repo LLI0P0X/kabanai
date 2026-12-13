@@ -31,12 +31,15 @@ docs/09 now state (see the two doc commits), are what this file pins:
   truncated, the attempt still leased, and the same `attempt_id` closing afterwards on a
   report that fits.
 * **the read is KBN-52's rule again** — the parse is shared
-  (`attempts.service.reported_object`, beside `reported_items`), the projections are not.
-  Both doors answer `pointers` and `usage` keyed exactly as docs/03 keys those columns; an
+  (`attempts.service.reported_object`, beside `reported_items`), and since KBN-54
+  (2026-12-13) so is the projection: one caller-facing item, one field set, built in
+  `attempts.service.history_items` and answered the same at every door. Both doors
+  answer `pointers` and `usage` keyed exactly as docs/03 keys those columns; an
   attempt that reported neither answers the `{}` the column declares, never `""` and never
   `null`; an object answers the keys it was stored with, **in stored order**, and nothing
-  is added to it. The door keeps its `summary` and the terminal keeps not (KBN-54), and
-  neither projection was aligned to the other to make a tidier comparison.
+  is added to it. KBN-63 recorded the asymmetry as it then was — the door kept its
+  `summary`, the terminal kept not — and KBN-54 settled it: both doors answer one field
+  set, `summary` among them.
 * **the scan's radius moved by column, not by ask** — the history is a scan (KBN-60) and
   now reads three attempt columns per row, so text that will not parse in **any** of them
   refuses the **whole** history at both doors with `MALFORMED_COLUMN`, and one attempt row
@@ -460,9 +463,9 @@ def test_a_reported_pointer_object_reads_back_at_both_doors(played, call) -> Non
 
     The copy is the rule being pinned, not the values: the key **order** the close stored
     comes back (neither door alphabetises a caller's object), the key **set** is the one
-    that was sent (nothing from docs/04's sketch is filled in), and the door keeps the
-    `summary` the terminal does not answer — KBN-54's divergence, preserved rather than
-    tidied away.
+    that was sent (nothing from docs/04's sketch is filled in), and both doors answer the
+    `summary` — the divergence KBN-54 settled on 2026-12-13, recorded here rather than
+    left to be inferred from the pin that used to say the terminal kept no summary.
     """
 
     human = str(played["tokens"]["kaban"])
@@ -493,8 +496,12 @@ def test_a_reported_pointer_object_reads_back_at_both_doors(played, call) -> Non
 
     shared = {name: value for name, value in entry.items() if name in row}
     assert shared == row, f"the two doors answer one attempt differently: mcp={entry} cli={row}"
-    assert "summary" in entry and "summary" not in row, (
-        f"a projection changed field sets: mcp={sorted(entry)} cli={sorted(row)}"
+    # KBN-54 (2026-12-13) settled the divergence this pin used to record: one
+    # caller-facing item, one field set, answered the same at every door that
+    # answers the history — the terminal answers the `summary` too, not the MCP
+    # door alone. The amendment is named in the commit body and the card comment.
+    assert "summary" in entry and "summary" in row and set(entry) == set(row), (
+        f"the two doors do not answer one field set: mcp={sorted(entry)} cli={sorted(row)}"
     )
     assert _door_history(human, key) == entries, (
         "the reviewer's door and the producer's door read different histories"

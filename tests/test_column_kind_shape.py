@@ -988,10 +988,10 @@ def test_a_wrong_kind_in_an_attempt_column_is_recorded_open_not_answered(played,
     )
     entries = _door_ok(_call(human, "get_attempts", {"card_key": key}))["attempts"]
     assert len(entries) == 1, entries
-    # The door's entry answers one name more than the terminal's row (docs/06
-    # `get_attempts`: `summary`, which the terminal's projection leaves out), so the
-    # comparison runs over the names both doors print — and what it proves is that the
-    # object stored in the column reaches both doors unchanged.
+    # The comparison runs over the names both doors print — since KBN-54
+    # (2026-12-13) the two doors print one field set, so it is a verbatim one — and
+    # what it proves is that the object stored in the column reaches both doors
+    # unchanged.
     shared = {name: rows[0][name] for name in rows[0]}
     at_door = {name: dict(entries[0])[name] for name in rows[0]}
     assert at_door == shared, (

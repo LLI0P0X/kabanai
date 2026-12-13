@@ -201,11 +201,11 @@ def _terminal_row(call, key: str, attempt: str) -> dict:
 def _doors_agree(door_row: dict, terminal_row: dict) -> None:
     """Every key the terminal answers is answered with the same value at the MCP door.
 
-    Deliberately not "the two bodies are identical": the terminal answers no `summary`,
-    that asymmetry is a card of its own (KBN-54), and this card changes no field set.
-    What it owes is that one attempt does not mean two things depending on which door it
-    was read through, so each key the terminal does answer is compared, and a key the
-    MCP door alone answers is left to KBN-54 instead of asserted away here.
+    Written while the terminal answered no `summary` and KBN-52 left that asymmetry to
+    KBN-54; KBN-54 settled it on 2026-12-13 — both doors answer one field set, `summary`
+    among them — so this shared-keys comparison is a verbatim one since that day. It
+    stays as this file's KBN-52 pin: one attempt does not mean two things depending on
+    which door it was read through.
     """
 
     shared = {name: value for name, value in door_row.items() if name in terminal_row}
