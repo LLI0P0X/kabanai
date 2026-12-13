@@ -1068,6 +1068,10 @@ async def history(conn, *, card_ref: str, limit: int | None = None) -> list[Atte
     new columns. Wrong *kind* stays as open as it was for the report column: no
     `attempts` column is declared in `cards.columns.COLUMN_SHAPES`, so this scan
     collects the parse half only.
+
+    The doors answer the history through `history_items` beside this scan (KBN-54): the
+    scan refuses and cuts here, the one caller-facing item is built there, and no
+    transport builds its own view of it.
     """
 
     card = await find_card(conn, card_ref)
@@ -1089,14 +1093,73 @@ async def history(conn, *, card_ref: str, limit: int | None = None) -> list[Atte
     return rows if limit is None else rows[:limit]
 
 
+async def history_items(conn, *, card_ref: str, limit: int | None = None) -> list[dict[str, Any]]:
+    """The debrief history as one caller-facing item per attempt (docs/06 `get_attempts`).
+
+    KBN-54 (2026-12-13) settled what the history answers: **one caller-facing item, one
+    field set, answered the same at every door that answers the history**. This function is
+    that one place — the MCP door's `get_attempts`, the terminal's `attempt history` and the
+    REST sibling `GET /cards/{key}/attempts` all answer from this call, and no transport
+    builds its own view of the item (the `get_comments` pattern, docs/06). The field set is
+    the nine keys docs/06's row names, and it is named there once: `attempt`, `actor`,
+    `status`, `outcome`, `failure_class`, `summary`, `verification_results`, `pointers`,
+    `usage`. The terminal's projection used to carry no `summary`; that asymmetry is the
+    sentence this card amends, and the REST route used to answer the whole row.
+
+    The scan is `history`'s and stays ahead of this projection: it consults the three stored
+    columns of every attempt row of the named card **before** any `limit` cut, and one row
+    whose text will not parse refuses the whole history `MALFORMED_COLUMN` naming `card`,
+    `column` and `attempt` (docs/06-conventions, KBN-60, widened to three columns by
+    KBN-63). What this projection does is **copy**, on the rules docs/06's row names: the
+    stored text goes through `reported_items` and `reported_object` — an item answers the
+    keys it was stored with, a stored verdict is not re-judged to agree with the outcome,
+    stored order is kept, and an object that reported nothing answers the `{}` docs/03
+    declares as that column's default. Aligning the projection re-judges, sorts or
+    de-duplicates nothing a row stored.
+    """
+
+    card = await find_card(conn, card_ref)
+    rows = await history(conn, card_ref=card_ref, limit=limit)
+    return [
+        {
+            "attempt": row.id,
+            "actor": row.actor_id,
+            "status": row.status,
+            "outcome": row.outcome,
+            "failure_class": row.failure_class,
+            "summary": row.summary,
+            "verification_results": reported_items(
+                row.verification_results,
+                card_key=card.key,
+                attempt_id=row.id,
+            ),
+            "pointers": reported_object(
+                "pointers",
+                row.pointers,
+                card_key=card.key,
+                attempt_id=row.id,
+            ),
+            "usage": reported_object(
+                "usage",
+                row.usage,
+                card_key=card.key,
+                attempt_id=row.id,
+            ),
+        }
+        for row in rows
+    ]
+
+
 def reported_items(
     stored: str, *, card_key: str, attempt_id: str
 ) -> list[dict[str, Any]]:
     """The verification report one attempt stored (docs/03 `attempts.verification_results`).
 
-    One function turns the stored text into the stored items, and both doors call it
-    (docs/06 `get_attempts`): the parse is shared, the projections are not, so one
-    attempt cannot mean two things depending on which door a client read it through.
+    One function turns the stored text into the stored items, and the one history read
+    calls it for every door (docs/06 `get_attempts`): the parse is shared and so is the
+    projection (KBN-54) — one caller-facing item, one field set, built in
+    `attempts.service.history_items` — so one attempt cannot mean two things depending on
+    which door a client read it through.
 
     The read is a **copy**, not a repair. An item answers exactly the keys it was
     stored with, so an item with no `output_ref` reads back carrying no such key —
@@ -1134,11 +1197,11 @@ def reported_object(
     """One of the two pointer objects an attempt reported (docs/03 `attempts.pointers`,
     `attempts.usage`), added 2026-11-02 (KBN-63) as the sibling of `reported_items`.
 
-    Added the same way, for the same reason, at the same place: both doors call this one
-    function, so **the parse is shared and the projections are not** and one attempt cannot
-    mean two things depending on which door a client read it through (docs/06
-    `get_attempts`). Neither transport holds a parse of its own, and neither holds a
-    default.
+    Added the same way, for the same reason, at the same place: the one history read calls
+    this function for every door, so **the parse is shared and so is the projection**
+    (KBN-54) and one attempt cannot mean two things depending on which door a client read
+    it through (docs/06 `get_attempts`). No transport holds a parse of its own, and none
+    holds a default.
 
     The read is a **copy**, exactly as its sibling's. An object answers the keys it was
     stored with, in stored order: nothing is added to complete the key set docs/04 sketches

@@ -33,9 +33,7 @@ from ..modules.attempts.service import (
     claim,
     complete,
     find_attempt,
-    history,
-    reported_items,
-    reported_object,
+    history_items,
 )
 from ..modules.attempts.service import heartbeat as touch_lease
 from ..modules.attempts.service import next_task as pick_next
@@ -288,20 +286,19 @@ async def list_cards(
 async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, object]:
     """docs/06 `get_attempts`: the debrief history, newest first.
 
-    An agent reads it before it retries: the summaries say what already failed. Every
-    entry also answers `verification_results`, the report that attempt stored, parsed by
-    `reported_items` — the same function the terminal calls, so the reviewer asking
-    "did that attempt run what this card declares, and what did each command say?" reads
-    the same report the producer read, as stored, with nothing repaired.
+    An agent reads it before it retries: the summaries say what already failed. The entry
+    is the one caller-facing item docs/06's row names — `attempt`, `actor`, `status`,
+    `outcome`, `failure_class`, `summary`, `verification_results`, `pointers`, `usage` —
+    built in `attempts.service.history_items`, the place every transport calls (KBN-54):
+    this door answers the same body the terminal's `attempt history` and the REST sibling
+    `GET /cards/{key}/attempts` answer, `summary` among them, so one attempt cannot mean
+    two things depending on which door read it.
 
-    Since 2026-11-02 (KBN-63) every entry answers `pointers` and `usage` as well, keyed
-    as docs/03 keys those columns and parsed by `reported_object`, the sibling of
-    `reported_items`: where is that attempt's branch, its transcript, and what did the run
-    cost? The parse is shared and the projection is not, so this door keeps the `summary`
-    the terminal does not answer (KBN-54) and neither door repairs what it copied — an
-    attempt that reported neither object answers the `{}` docs/03 declares as that
-    column's default, and an object that named two of docs/04's keys answers exactly
-    those two, in stored order.
+    What the item copies is the service's rule, not this handler's: the stored text goes
+    through `reported_items` and `reported_object` — an item answers the keys it was
+    stored with, a stored verdict is not re-judged to agree with the outcome, stored
+    order is kept, and an object that reported nothing answers the `{}` docs/03 declares
+    as that column's default.
 
     A card whose history holds text this board cannot parse is refused **as a whole**, at
     this door and at the terminal, by the scan `attempts.service.history` runs before any
@@ -314,36 +311,7 @@ async def get_attempts(card_key: str, limit: int | None = None) -> dict[str, obj
     try:
         async with readonly() as conn:
             await _actor_on_card(conn, card_key)
-            return {
-                "attempts": [
-                    {
-                        "attempt": row.id,
-                        "actor": row.actor_id,
-                        "status": row.status,
-                        "outcome": row.outcome,
-                        "failure_class": row.failure_class,
-                        "summary": row.summary,
-                        "verification_results": reported_items(
-                            row.verification_results,
-                            card_key=card_key,
-                            attempt_id=row.id,
-                        ),
-                        "pointers": reported_object(
-                            "pointers",
-                            row.pointers,
-                            card_key=card_key,
-                            attempt_id=row.id,
-                        ),
-                        "usage": reported_object(
-                            "usage",
-                            row.usage,
-                            card_key=card_key,
-                            attempt_id=row.id,
-                        ),
-                    }
-                    for row in await history(conn, card_ref=card_key, limit=limit)
-                ]
-            }
+            return {"attempts": await history_items(conn, card_ref=card_key, limit=limit)}
     except Rejected as exc:
         return refusal(exc)
 
