@@ -19,6 +19,7 @@ runs/
 worktrees/
 tmp/
 tmp/
+demo/
 
 # machine-local config and secrets (tokens live in env, never in tracked files)
 .env
