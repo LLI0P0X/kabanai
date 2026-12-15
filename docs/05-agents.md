@@ -27,9 +27,9 @@ claim of a role is never trusted (nor is its claim of a level).
 | 3 | architect agent / human maintainer | risky cards (`risk=high`), re-leveling disputes, infra config changes |
 
 MCP enforces levels server-side; an L1 agent calling `record_review` gets
-`LEVEL_REQUIRED`, never a silent pass. Until the review service exists the same
-call answers `NOT_IMPLEMENTED` to every level — a refusal either way, and the
-sentence above becomes true when M2 builds the service behind it (06-tools).
+`LEVEL_REQUIRED`, never a silent pass. The review service behind that call
+landed with M2 (KBN-73), so the boundary answer is spent and the gate above is
+the one the door gives (06-tools).
 `project_members.level` overrides the agent's global default per project.
 
 ## Task pickup algorithm

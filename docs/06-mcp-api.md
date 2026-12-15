@@ -53,7 +53,7 @@ bearer prefix, the scope strings (`project:…`, `jobs:…`), the hashing.
 | `create_subtask` | 2 | `{parent_key, title_en, description_en, acceptance?, priority, domain} → new card key` (stage inherited sensibly: from `refinement` parent → `ready`). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `split_card` | 2 | `{card_key, children: [...], keep: "none\|summary"}` → atomically creates children and marks parent (`done` with `split_from` links, or keeps as summary card). The refinement tool par excellence. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
 | `link_branch` | 1 | `{card_key, branch, base}` → registers in `card_branches` (stacked branch when base is another card branch, 07). The **first** link for a card also writes the primary-branch pointer — the `BRANCH:` line of the payload render (04) — and that write joins the capped write set: it is measured the way `update_card` measures, the card as it would read afterwards, against `limits.card_payload_tokens`. A first link that would cross the cap answers `BUDGET` naming the measured count and the cap, at either door, and writes nothing: the ledger row and the pointer are one transaction, or neither (09-enforcement, write side). Nothing is truncated and no branch name is clamped; since the first link wins, a stacked link onto a card that already carries a pointer changes no rendered line and measures nothing. The route back is prose: a shrinking `card update` always lands |
-| `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → moves card per 02-review rules. **Declared, not built:** answers `NOT_IMPLEMENTED` until M2 |
+| `record_review` | 2 (human: maintainer+) | `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → records the reviewer's verdicts on the named attempt and moves the card per the 02-review rules, in `reviews.service.record`'s one transaction. The tool **executes nothing**: the re-run of the card's `verification` commands (07-gate) is the reviewer's own terminal act — the commands are on the card exactly so reviewers never improvise — and this row takes the verdicts the reviewer judged. The ask is read before the board: `verdict` is `pass` or `fail` (a third word answers `ILLEGAL_MOVE` with the legal set) and must agree with the items, 02-reviews giving the overall verdict as all pass — a verdict the items contradict answers `MALFORMED_ARGUMENT` naming the failing ids; an empty `items` list names no verdict and is refused the way the empty flag ask is (06-conventions, KBN-71); an item outside `{id: non-empty string, pass: boolean, note?: non-empty string}` is refused naming its index and field. Then the reviewer gates: the attempt must belong to the card (`CONFLICT`; an id the board never made is `UNKNOWN_ATTEMPT`, a key it never made `UNKNOWN_CARD`), the reviewer may not be the producer of the reviewed attempt (`ILLEGAL_MOVE`, the 02-rules reviewer rule read here rather than only at the door that admitted them), an agent below `stage.in_review` is `LEVEL_REQUIRED`, a human without the maintainer or owner role is refused as `move_stage`'s `in_review` gate refuses one, and `risk=high` requires a human (`ROLE_REQUIRED`, 02-reviews). **Fail:** the card returns to `ready`, every item note lands as a comment of its own — capped as `card.comment` is, against `limits.card_payload_tokens`, so a long verdict splits into comments and is never cut (09-config) — and the review charges the attempt budget of the level of whoever produced the reviewed attempt with **no second attempt row**: the `review.done` event carries `attempt_id`, the counting query already counts it (03-notes), and exhaustion raises `min_level` in the same transaction per 02-attempt-budget. **All pass:** the card moves on the 02 diagram's only arrow out — `in_review → done` — through `cards.service.move`, so the ledger gate still applies: a pass filed before the merged report answers that gate's `ILLEGAL_MOVE` and writes nothing. Which stage a review lands in is the state machine's answer, not a rule of this row — from every stage but `in_review` the move the rules name is illegal, and the refusal rolls the review back with it. The rules live in the `reviews` module, which owns the event (03-notes: a review is a `review.done` event row; v1 keeps no table for them), and no terminal sibling exists: the row has never named a `kabanai` verb, and a human reviewer presents the project's own token at this door |
 | `request_merge` | 2 | `{card_key}` → validates review-passed + merge order, returns a merge contract `{base, branch}`. Nothing consumes that contract at M1: the merge itself is the agent's own terminal git under the MVP trust model (07-mvp), and the wrapper that would execute this contract is M2's core piece (10-M2). **Declared, not built:** answers `NOT_IMPLEMENTED` until M2, which is when the grant stops being a promise |
 | `report_branch_state` | 1 | `{card_key, branch, state: pushed\|merged\|abandoned, head_sha?}` → updates the `card_branches` ledger; in the runner-less MVP the agent posts it itself, later it becomes a wrapper duty. A branch the card never linked is refused `CONFLICT` naming that `link_branch` records it first — a state report never touches the card's primary-branch pointer and writes no rendered line, so it measures no payload: the `merged` report the `done` gate reads for the pointer's branch still lands on a card whose payload view answers `BUDGET` |
 | `get_branch` | 1 | `{card_key}` → the whole `card_branches` ledger of one card: `{branches[] {branch, base, state, head_sha, reported_at}}`, in branch-name order — a card carrying stacked branches (07) answers every row, none cut. A card that never linked a branch answers the empty list: that is a true fact about that card. A key no card answers is refused `UNKNOWN_CARD` with the key in `details`, never an empty answer — the empty list already says "no branches", so it cannot also say "no such card". This is the read that shows a client what the `done` gate will judge (02-rules): the same rows the gate reads, through the same service call, no second query path. The state on a row is what `report_branch_state` was told, never a probe (07): the server still runs no git |
@@ -646,8 +646,9 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
   covers stays where it was: `heartbeat` asked to renew a dead lease, and the move
   out of `in_progress` by a caller who is not the last attempt's actor.
   `NOT_IMPLEMENTED` — the answer docs/06's
-  four declared boundaries give until M2 — is the one code that carries no
-  `details` and no `legal`: the answer read no board, so it can name nothing.
+  three remaining declared boundaries give until M2 — is the one code that
+  carries no `details` and no `legal`: the answer read no board, so it can
+  name nothing.
   `UNKNOWN_FLAG` and `UNKNOWN_LABEL` are the read-side siblings of
   `UNKNOWN_CARD`, and they name a filter value rather than an id: the
   `list_cards` row resolves a `flag` against the closed flag set of
@@ -707,18 +708,19 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
   is not.
 - **No raw SQL, no direct table access** through MCP. Everything goes
   through tools so invariants (leases, state machine, levels) hold.
-- **Declared, not built.** `create_subtask`, `split_card`, `record_review`
-  and `request_merge` keep their signatures in the table above — the cards
-  and 02/07 prose already reference them — and are installed on the door, so a
-  client discovers the boundary instead of guessing that a missing tool is a bug.
-  They answer `NOT_IMPLEMENTED` until M2 builds the service behind each, and read
-  no board at all: an argument checked there would be a partial rule, and the doc
+- **Declared, not built.** `create_subtask`, `split_card` and `request_merge`
+  keep their signatures in the table above — the cards and 02/07 prose already
+  reference them — and are installed on the door, so a client discovers the
+  boundary instead of guessing that a missing tool is a bug. They answer
+  `NOT_IMPLEMENTED` until M2 builds the service behind each, and read no board
+  at all: an argument checked there would be a partial rule, and the doc
   promises a boundary is not one. A tool that answers `NOT_IMPLEMENTED` writes
-  nothing.
-  The level and role gates those four rows declare are *not* enforced at the
-  boundary: an L1 agent calling `record_review` gets `NOT_IMPLEMENTED`, not
-  `LEVEL_REQUIRED` — a refusal either way, never a silent pass, and docs/05's
-  sentence about that call becomes true with the review service in M2.
+  nothing. The level and role gates those three rows declare are *not* enforced
+  at the boundary: an L1 agent calling `create_subtask` gets `NOT_IMPLEMENTED`,
+  not `LEVEL_REQUIRED` — a refusal either way, never a silent pass.
+  `record_review` left this list when M2 built the review service behind it
+  (KBN-73): its row's gates are enforced now, and docs/05's sentence about an
+  L1 caller is true of the built tool.
 - **`blocked_by` is a link, not a flag.** `flag_card` with
   `set: {blocked_by: card_key}` writes a `card_links` row of type
   `blocked_by` (02-lifecycle: blocked is expressed by a link). The flags

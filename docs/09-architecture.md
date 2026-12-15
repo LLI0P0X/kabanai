@@ -50,6 +50,13 @@ worker/kabanai_worker/     # runner wrapper (05 contract), MCP client
 frontend/                  # React + TS
 ```
 
+The file list is the shape of a module that owns a table. A module whose state
+is events only carries `service.py` and `events.py`: `repo.py` and `models.py`
+arrive with its first table, and `router.py` with its first route. `reviews` is
+that shape — docs/03 stores a review as its `review.done` event row and keeps
+no table for them in v1 — so it owns the event, the rules that route it, and no
+SQL of its own.
+
 Split rules (obey from M0 so they are cheap forever):
 
 1. **Writes only through a module's service layer.** Cross-module FK reads
