@@ -509,6 +509,84 @@ async def create(
     return row
 
 
+async def create_subtask(
+    conn,
+    *,
+    parent_ref: str,
+    actor_id: str,
+    title: str,
+    description: str = "",
+    acceptance: list[dict] | None = None,
+    priority: int | None = None,
+    domain: str | None = None,
+) -> CardRow:
+    """docs/06's `create_subtask`: the child card, minted in the parent's project.
+
+    The child is a `create` away — the one writer of a card row — so the caps
+    and the pre-mint list guard apply exactly as they apply to any create: a
+    child too wide to read answers `BUDGET` naming the subject and consumes no
+    card number (KBN-48), and a badly shaped `acceptance` answers the same
+    `MALFORMED_ARGUMENT` the `update_card` row reads. The `parent` link from
+    the child to the parent, the `card.created` and `card.linked` rows and the
+    `updated_at` bumps all land in the caller's one transaction (docs/09: one
+    transaction per mutation), so a refused child writes nothing at all.
+
+    The level gate is the board's own, as docs/06 declares the row: an agent
+    below `stage.refinement` is refused `LEVEL_REQUIRED` here, in the service
+    both doors share — minting a child is refinement work, the stage docs/02
+    names for decomposing — and a human carries no level (docs/05) while the
+    row names no role, so none is asked.
+
+    The stage inheritance is the row's stated case plus the rule KBN-74
+    recorded where the row stated one example and no more: from a `refinement`
+    parent the child is `ready`; from a parent in any other stage it is
+    `refinement`. Mirroring the parent is not available past `refinement` —
+    `in_progress` needs a live lease, `review_queue` a closed success attempt,
+    `in_review` and `done` the review and ledger gates a just-minted row
+    cannot pass — and `refinement` is where a child born of a parent the board
+    has not shaped or has already moved past gets its own shaping pass.
+
+    The two readings the card asked to have recorded rather than assumed: the
+    `parent` link is **not** a blocking source — `blocking_open` and
+    `pickable` read `blocked_by` rows alone (docs/02-rules), so the child is
+    pickable and claimable like any card — and the child starts with **clean
+    `labels`**: `create` mints `[]`, and inheriting the parent's would hand
+    the child rules nobody asked for it (`risky`'s human review, `spike`'s
+    branch exemption).
+    """
+
+    parent = await find_card(conn, parent_ref)
+    settings = await resolve(conn, parent.project_id)
+    level = await agent_level(conn, project_id=parent.project_id, actor_id=actor_id)
+    if level is not None and level < settings.stage.refinement:
+        raise reject(
+            LEVEL_REQUIRED,
+            f"creating a subtask of {parent.key} needs level {settings.stage.refinement}; "
+            f"the actor is at {level}",
+            details={"required": settings.stage.refinement, "actual": level},
+        )
+    stage = "ready" if parent.stage == "refinement" else "refinement"
+    child = await create(
+        conn,
+        project_ref=parent.project_id,
+        actor_id=actor_id,
+        title=title,
+        description=description,
+        acceptance=acceptance,
+        priority=priority,
+        domain=domain,
+        stage=stage,
+    )
+    await link(
+        conn,
+        from_ref=child.id,
+        to_ref=parent.id,
+        type="parent",
+        actor_id=actor_id,
+    )
+    return await find_card(conn, child.id)
+
+
 async def update(
     conn,
     *,

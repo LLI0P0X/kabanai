@@ -12,12 +12,12 @@ A refusal is rendered here, once: the SDK swallows an unhandled exception into
 letting `Rejected` escape would lose the code, the message and the `legal` set the
 docs name as the contract.
 
-`TOOLS` is the registry the door installs, in the order of the docs/06 table. The three
-declared boundaries of that table (`create_subtask`, `split_card`, `request_merge`) are
-installed as well, so a client discovers the boundary instead of guessing that a
-missing tool is a bug: 20 tools act and 3 answer the named refusal without reading
-the board. `record_review` left the boundary list when M2 built the review service
-behind it (KBN-73).
+`TOOLS` is the registry the door installs, in the order of the docs/06 table. The two
+declared boundaries of that table (`split_card`, `request_merge`) are installed as
+well, so a client discovers the boundary instead of guessing that a missing tool is a
+bug: 21 tools act and 2 answer the named refusal without reading the board.
+`record_review` left the boundary list when M2 built the review service behind it
+(KBN-73), and `create_subtask` when M2 built the child mint behind it (KBN-74).
 """
 
 from __future__ import annotations
@@ -49,6 +49,7 @@ from ..modules.cards.service import (
     raw,
     unlink,
 )
+from ..modules.cards.service import create_subtask as mint_subtask
 from ..modules.cards.service import move as move_card
 from ..modules.cards.service import update as write_fields_through
 from ..modules.gitops.service import ledger as ledger_of
@@ -668,14 +669,35 @@ async def create_subtask(
     domain: str,
     acceptance: list[dict] | None = None,
 ) -> dict[str, object]:
-    """docs/06 `create_subtask`: declared, not built until M2.
+    """docs/06 `create_subtask`: the child card, minted in the parent's project.
 
-    `{parent_key, title_en, description_en, acceptance?, priority, domain}` → a new card
-    key, inheriting stage sensibly from the parent (docs/06 wording). Minting a child
-    card is a cards rule an L2 refiner owns (docs/02), so it lands with M2.
+    Every rule is `cards.service.create_subtask`'s — the level gate the service
+    enforces, the stage inheritance the row records (a `refinement` parent
+    shapes a `ready` child, any other parent a `refinement` one), the caps and
+    the pre-mint list guard exactly as any create answers, and the `parent`
+    link in the same transaction as the `card.created` row — so a refused
+    child writes nothing and consumes no card number. This handler holds no
+    check of its own: it resolves the bearer against the parent's project like
+    every card-scoped tool, says which parent and who is calling, and forwards
+    the row's typed arguments untouched.
     """
 
-    return _boundary("create_subtask", "M2")
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, parent_key)
+            row = await mint_subtask(
+                conn,
+                parent_ref=parent_key,
+                actor_id=actor,
+                title=title_en,
+                description=description_en,
+                acceptance=acceptance,
+                priority=priority,
+                domain=domain,
+            )
+            return {"key": row.key, "stage": row.stage}
+    except Rejected as exc:
+        return refusal(exc)
 
 
 async def split_card(
@@ -739,7 +761,7 @@ async def request_merge(card_key: str) -> dict[str, object]:
     return _boundary("request_merge", "M2")
 
 
-#: docs/06's table, all 23 rows in the doc's order: 20 act, 3 declare a boundary.
+#: docs/06's table, all 23 rows in the doc's order: 21 act, 2 declare a boundary.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
