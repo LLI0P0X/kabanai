@@ -12,11 +12,12 @@ A refusal is rendered here, once: the SDK swallows an unhandled exception into
 letting `Rejected` escape would lose the code, the message and the `legal` set the
 docs name as the contract.
 
-`TOOLS` is the registry the door installs, in the order of the docs/06 table. The four
-declared boundaries of that table (`create_subtask`, `split_card`, `record_review`,
-`request_merge`) are installed as well, so a client discovers the boundary instead of
-guessing that a missing tool is a bug: 18 tools act and 4 answer the named refusal
-without reading the board.
+`TOOLS` is the registry the door installs, in the order of the docs/06 table. The three
+declared boundaries of that table (`create_subtask`, `split_card`, `request_merge`) are
+installed as well, so a client discovers the boundary instead of guessing that a
+missing tool is a bug: 20 tools act and 3 answer the named refusal without reading
+the board. `record_review` left the boundary list when M2 built the review service
+behind it (KBN-73).
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ from ..modules.gitops.service import ledger as ledger_of
 from ..modules.gitops.service import link as link_branch_of
 from ..modules.gitops.service import report as report_of
 from ..modules.projects.service import find_project
+from ..modules.reviews.service import record
 
 
 def _presented() -> str:
@@ -643,10 +645,11 @@ async def get_branch(card_key: str) -> dict[str, object]:
 def _boundary(name: str, builds: str) -> dict[str, object]:
     """The one answer a declared boundary gives: `NOT_IMPLEMENTED`, and nothing else.
 
-    docs/06 keeps the four signatures so cards and the 02/07 prose can name them, and
-    says a tool that answers `NOT_IMPLEMENTED` writes nothing. A boundary therefore
-    resolves no names and reads no board — checking its arguments here would be a
-    partial rule, and that is exactly what the doc says a boundary is not.
+    docs/06 keeps the signatures of the boundaries it declares so cards and the
+    02/07 prose can name them, and says a tool that answers `NOT_IMPLEMENTED`
+    writes nothing. A boundary therefore resolves no names and reads no board —
+    checking its arguments here would be a partial rule, and that is exactly
+    what the doc says a boundary is not.
     """
 
     return refusal(
@@ -696,14 +699,33 @@ async def record_review(
     items: list[dict],
     verdict: str,
 ) -> dict[str, object]:
-    """docs/06 `record_review`: declared, not built until M2.
+    """docs/06 `record_review`: the reviewer's verdicts, recorded — nothing executed.
 
-    `{card_key, attempt_id, items: [{id, pass, note?}], verdict}` → the card moves per
-    the docs/02 review rules, min level 2 for an agent or maintainer+ for a human. The
-    review that decides those moves is a service M2 writes.
+    The re-run of the card's `verification` commands (07-gate) is the reviewer's
+    own terminal act: the commands are on the card so reviewers never improvise,
+    and this door takes what the reviewer judged. Every rule is
+    `reviews.service.record`'s — the ask's grammar, the reviewer gates (not the
+    producer of the reviewed attempt, level 2 for an agent or maintainer+ for a
+    human, `risk=high` a human), the fail routing (the card to `ready`, the
+    per-item notes as comments, the budget charge with no second attempt row)
+    and the all-pass move through the ledger gate — in the one transaction this
+    handler opens. The bearer is resolved against the card's project like every
+    card-scoped tool, and the handler holds no check of its own.
     """
 
-    return _boundary("record_review", "M2")
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            return await record(
+                conn,
+                card_ref=card_key,
+                attempt_ref=attempt_id,
+                items=items,
+                verdict=verdict,
+                actor_id=actor,
+            )
+    except Rejected as exc:
+        return refusal(exc)
 
 
 async def request_merge(card_key: str) -> dict[str, object]:
@@ -717,7 +739,7 @@ async def request_merge(card_key: str) -> dict[str, object]:
     return _boundary("request_merge", "M2")
 
 
-#: docs/06's table, all 23 rows in the doc's order: 19 act, 4 declare a boundary.
+#: docs/06's table, all 23 rows in the doc's order: 20 act, 3 declare a boundary.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
