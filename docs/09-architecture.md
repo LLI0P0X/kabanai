@@ -481,7 +481,8 @@ translation card from that fact is **the user's wiring, not a board feature**:
 a commit hook calling `kabanai card add` is enough, and a project that keeps docs
 in several languages sets that up or accepts stale mirrors as its own choice. What
 the board owns is the card machinery such a wiring would use (06-tools:
-`create_subtask` is declared-not-built until M2), and the translation *product*
+`create_subtask` left the declared boundaries when M2 built it, KBN-74), and
+the translation *product*
 feature of M5 is a different thing entirely — card text for agents, not repository
 prose for humans.
 
