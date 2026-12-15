@@ -28,10 +28,14 @@ write. What the four acceptance items owe, and where each is walked here:
   no longer carry the row.
 
 The ruling the card asked for is walked too, in its negative half: the tool
-executes nothing and holds no stage rule of its own — a review filed where
-the 02 routing has no legal move answers the state machine's `ILLEGAL_MOVE`,
-and the one transaction rolls the review back with it, so a refused filing
-writes no event, no comment and no stage.
+executes nothing and holds no stage rule of its own — the board's guards
+answer instead, and the one transaction rolls a refused filing back whole:
+no event, no comment, no stage. The corners are walked where they are
+claimed: `review_queue` refuses by the move's legality, `in_progress`
+refuses by the ownership rule, and a card parked in `refinement` **accepts**
+the fail review and routes it exactly as one anywhere else — the recorded
+decision of the KBN-73 review, which the row's first prose got wrong by
+claiming every stage but `in_review` refused.
 
 The wire helper is the one tests/test_boundary_tools.py uses: a door of its
 own per call, the bearer presented as the MCP stack presents it, and the
@@ -682,12 +686,12 @@ def test_an_attempt_of_another_card_is_a_conflict(played, call) -> None:
     assert _show(call, key)["stage"] == "ready", "the refused review moved the card"
 
 
-def test_a_review_outside_in_review_is_the_states_answer(played, call) -> None:
-    """The service holds no stage rule: from every stage but `in_review` the
-    move 02-reviews names is illegal, `move` refuses it, and the one
-    transaction rolls the review back with it — no event, no comment, the card
-    keeps its stage. The state machine answers, and the answer is the state
-    machine's, not a second rule beside it.
+def test_a_fail_review_from_review_queue_refuses_by_legality(played, call) -> None:
+    """One corner of the no-stage-rule ruling: `review_queue` names `in_review`
+    alone, so the move a fail review names is not in its legal set, `move`
+    refuses it, and the one transaction rolls the review back with it — no
+    event, no comment, the card keeps its stage. The state machine answers,
+    and the answer is the state machine's, not a second rule beside it.
     """
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
@@ -707,3 +711,72 @@ def test_a_review_outside_in_review_is_the_states_answer(played, call) -> None:
     assert _show(call, key)["stage"] == "review_queue", "the refused review moved the card"
     assert not _counted(call, key, "review.done"), "the refused review wrote its event"
     assert not _comments(call, key), "the refused review wrote a comment"
+
+
+def test_a_fail_review_from_in_progress_refuses_by_ownership(played, call) -> None:
+    """The second corner: `in_progress` does name `ready` as a legal move, but
+    the ownership rule beside it names only the lease holder or the last
+    attempt's actor — and that actor is the producer, whom the reviewer rule
+    already refuses. A reviewer's filing is answered `STALE_LEASE` while the
+    producer's lease stands, and the one transaction rolls the review back
+    whole: no event, no comment, the card keeps its stage.
+    """
+
+    key = _shaped_card(call, "a card reviewed while the lease stands")
+    _agent_token(call, "producer", 1)
+    reviewer_token = _agent_token(call, "reviewer", 2)
+    code, body, err = call(["attempt", "claim", key, "--actor", "producer"])
+    assert code == 0, f"the board refused the claim: {err}"
+    attempt = str(body["attempt"])
+
+    answer = _review(
+        reviewer_token,
+        key,
+        attempt,
+        [{"id": "a1", "pass": False, "note": NOTE_A1}],
+        "fail",
+    )
+    assert answer["error"]["code"] == "STALE_LEASE", answer
+    assert _show(call, key)["stage"] == "in_progress", "the refused review moved the card"
+    assert not _counted(call, key, "review.done"), "the refused review wrote its event"
+    assert not _comments(call, key), "the refused review wrote a comment"
+
+
+def test_a_fail_review_of_a_card_parked_in_refinement_lands(played, call) -> None:
+    """The recorded decision of the KBN-73 review, walked: `refinement` names
+    `ready` as a legal move and no guard stands beside it for a reviewer, so a
+    fail review of a card parked there routes exactly as one anywhere else —
+    the card to `ready`, the note as a comment of its own, the budget charged
+    at the producer's level, and no second attempt row.
+
+    The producer is at level 2 because entering `refinement` is, and the
+    reviewer is a different actor because the reviewer rule refuses the
+    producer's own filing. This is the pin the review's finding demanded: the
+    prose claimed every stage but `in_review` refused, `refinement`
+    contradicted it, and the corner is now walked where it is claimed.
+    """
+
+    key = _shaped_card(call, "a card parked in refinement and failed there")
+    _agent_token(call, "producer", 2)
+    reviewer_token = _agent_token(call, "reviewer", 2)
+    code, body, err = call(["attempt", "claim", key, "--actor", "producer"])
+    assert code == 0, f"the board refused the claim: {err}"
+    attempt = str(body["attempt"])
+    code, _body, err = call(["attempt", "complete", attempt, "--outcome", "success"])
+    assert code == 0, f"the board refused the close: {err}"
+    code, _body, err = call(
+        ["card", "move", key, "--to", "refinement", "--actor", "producer", "--reason", "parked"]
+    )
+    assert code == 0, f"the board refused the park: {err}"
+
+    answer = _review(
+        reviewer_token,
+        key,
+        attempt,
+        [{"id": "a1", "pass": False, "note": NOTE_A1}],
+        "fail",
+    )
+    assert answer == {"key": key, "verdict": "fail", "stage": "ready"}, answer
+    assert [row["text"] for row in _comments(call, key)] == [f"review note [a1]: {NOTE_A1}"]
+    assert len(_attempts(call, key)) == 1, "the review created a second attempt row"
+    assert _budget_of(call, key, "producer") == 1

@@ -116,11 +116,21 @@ async def record(
     refused by that gate, and the one transaction rolls the review back with
     it.
 
-    Which stage a review lands in is the state machine's answer, not a rule of
-    this function: no stage guard is held here, because from every stage but
-    `in_review` the move 02-reviews names is illegal, `move` refuses it, and
-    the refusal writes nothing. The `move_stage` `in_review` gate is the door
-    that admits a reviewer; this is the review itself.
+    Which stage a review lands in is the board's own guards' answer, not a rule
+    of this function: no stage guard is held here, and none is invented. The
+    move a fail review names (`ready`) is legal from `in_review`, `refinement`
+    and `in_progress`; `in_progress` is shut to a reviewer by the ownership
+    rule (`cards.service.move` names only the lease holder or the last
+    attempt's actor, and that actor is the producer, whom the rule above
+    refuses), so a fail filing lands from `in_review` or from a card parked in
+    `refinement` — where it routes exactly as one anywhere else, the recorded
+    decision of KBN-73's review: the 02-review rules name no stage, and a
+    guard invented for one corner would be a rule the docs do not state. The
+    other stages refuse by the move's legality, the pass side by the ledger
+    gate (`done` is legal from `in_review` alone), and every refusal rolls the
+    review back with it: the one transaction holds the event, the comments and
+    the move together. The `move_stage` `in_review` gate is the door that
+    admits a reviewer; this is the review itself.
 
     The ask is read before the board: an empty `items` list names no verdict
     (the empty-ask family: KBN-45, KBN-71), an item outside the grammar
