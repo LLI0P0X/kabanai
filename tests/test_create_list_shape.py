@@ -35,11 +35,15 @@ create side of the list-column case, and the `update_card` row):
 
 Two of the three asks cannot be typed at any door, and that is a fact about the
 transport rather than a gap in the proof: the terminal's list flags always build
-strings and always fill the first field of an item, and there is **no MCP tool
-that creates a card at M1** (`create_subtask` is the declared boundary of
-docs/06's table). So those two asks go to `cards.service.create` — the function
-`kabanai card add` itself calls, and the only create path this board has — while
-the item-missing-`text` ask is driven through the terminal end to end.
+strings and always fill the first field of an item, and at M1 there was **no MCP
+tool that creates a card** (`create_subtask` was the declared boundary of
+docs/06's table). KBN-74 built the tool at M2 over the same `cards.service.create`
+— the function `kabanai card add` itself calls, and the only create path this
+board has — and it still cannot carry those two asks: its schema types
+`acceptance` as an array of objects, and its row takes no `labels`. So those two
+asks go to `cards.service.create`, while the item-missing-`text` ask is driven
+through the terminal end to end (and through the built tool, to the same body,
+in tests/test_create_subtask.py).
 """
 
 import asyncio
