@@ -14,10 +14,12 @@ from kabanai.events.bus import feed, publish
 from kabanai.events.types import EVENT_OWNERS, EVENT_PAYLOADS
 from pydantic import ValidationError
 
-#: Modules that exist at M0/M1; the other owners are milestones that have not
-#: been built (reviews M2, skills M4, jobs M5) and must stay unbuilt here.
-BUILT_MODULES = ("projects", "actors", "cards", "gitops", "attempts")
-NOT_BUILT_MODULES = ("reviews", "skills", "jobs")
+#: Modules that exist; the other owners are milestones that have not been
+#: built (skills M4, jobs M5) and must stay unbuilt here. `reviews` joined the
+#: built list with M2's first card (KBN-73) — the module the ownership table
+#: always named, and the one the tree did not have until then.
+BUILT_MODULES = ("projects", "actors", "cards", "gitops", "attempts", "reviews")
+NOT_BUILT_MODULES = ("skills", "jobs")
 
 
 def events_of(name: str) -> tuple[str, frozenset[str]]:
@@ -48,7 +50,8 @@ def test_each_module_emits_exactly_its_half() -> None:
 
 
 def test_the_future_owners_have_no_module_yet() -> None:
-    """`reviews`, `skills` and `jobs` are event owners at M0 but not code (docs/10)."""
+    """`skills` and `jobs` are event owners at M0 but not code (docs/10);
+    `reviews` was the third, and KBN-73 built it."""
 
     from pathlib import Path
 

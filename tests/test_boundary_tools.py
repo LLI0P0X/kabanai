@@ -1,20 +1,27 @@
-"""KBN-7: the four tools docs/06 declares but does not build.
+"""KBN-7's boundaries, less the one M2 built: the three tools docs/06 declares
+but does not build.
 
-docs/06's "Declared, not built": `create_subtask`, `split_card`, `record_review` and
-`request_merge` keep their signatures in the tool table — the cards and the 02/07 prose
-already name them — and the door installs them, so a client discovers the gap instead
-of guessing that a missing tool is a bug. Every answer is the same body, `NOT_IMPLEMENTED`
-and a message naming the tool, and nothing else: a boundary resolves no names and reads
-no board, so it cannot answer a card refusal, an id refusal or a level gate that would
-each be a partial rule the doc promises a boundary is not.
+docs/06's "Declared, not built": `create_subtask`, `split_card` and
+`request_merge` keep their signatures in the tool table — the cards and the 02/07
+prose already name them — and the door installs them, so a client discovers the gap
+instead of guessing that a missing tool is a bug. Every answer is the same body,
+`NOT_IMPLEMENTED` and a message naming the tool, and nothing else: a boundary
+resolves no names and reads no board, so it cannot answer a card refusal, an id
+refusal or a level gate that would each be a partial rule the doc promises a
+boundary is not.
 
-What is asserted, through the same wire the built tools use: the four refusals are
+`record_review` was the fourth until KBN-73 built the review service behind it:
+docs/05's L1 sentence is pinned as the built tool's `LEVEL_REQUIRED` in
+tests/test_reviews_module.py, and the boundary cases below name a row that is
+still a boundary.
+
+What is asserted, through the same wire the built tools use: the three refusals are
 bodies rather than crashes even when the arguments name an attempt the board never made;
-the board is silent across all four (its audit rows, one card's exact `updated_at` and the
+the board is silent across all three (its audit rows, one card's exact `updated_at` and the
 project's card count are what they were before the calls); the installed rows still
 advertise the argument shapes their table row requires and explain themselves in the
 discovery a client reads; the answer comes before any gate the row declares, so an L1
-agent calling `record_review` is refused rather than silently passed; and a live lease
+agent calling `create_subtask` is refused rather than silently passed; and a live lease
 with a real attempt row still gets the boundary, so the refusal is about the service M2
 writes and not about the arguments being fake.
 
@@ -36,9 +43,7 @@ from kabanai.modules.cards.service import list_rows, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-#: docs/06's four declared rows, each called with the argument set the row declares —
-#  including an attempt id the board never made, since a boundary resolves no names
-#  and therefore cannot answer `UNKNOWN_ATTEMPT` instead.
+#: docs/06's three declared rows, each called with the argument set the row declares.
 DECLARED_CALLS: dict[str, dict] = {
     "create_subtask": {
         "parent_key": "KBN-1",
@@ -49,12 +54,6 @@ DECLARED_CALLS: dict[str, dict] = {
         "acceptance": [{"id": "a1", "text": "it renders", "kind": "test"}],
     },
     "split_card": {"card_key": "KBN-1", "children": [{"title_en": "one half"}], "keep": "none"},
-    "record_review": {
-        "card_key": "KBN-1",
-        "attempt_id": "an-attempt-the-board-never-made",
-        "items": [{"id": "a1", "pass": True}],
-        "verdict": "approved",
-    },
     "request_merge": {"card_key": "KBN-1"},
 }
 #: the same rows' required arguments, as the table above declares them: a client
@@ -62,7 +61,6 @@ DECLARED_CALLS: dict[str, dict] = {
 DECLARED_REQUIRED: dict[str, list[str]] = {
     "create_subtask": ["parent_key", "title_en", "description_en", "priority", "domain"],
     "split_card": ["card_key", "children", "keep"],
-    "record_review": ["card_key", "attempt_id", "items", "verdict"],
     "request_merge": ["card_key"],
 }
 
@@ -160,10 +158,10 @@ async def test_the_door_offers_the_boundary_with_the_shape_its_row_declares() ->
 async def test_not_implemented_is_the_only_answer_a_boundary_gives(played) -> None:
     """The refusal is a body, and it is the same body whichever row is called.
 
-    The arguments name a parent, children, a verdict — and an attempt id the board
-    never made: `UNKNOWN_ATTEMPT` would mean a lookup happened, and a `BUDGET` or a
-    level gate would mean a rule half-ran. None of it is read, so the body carries
-    only `error`, the code docs/06 names, with no ids in details.
+    The arguments name a parent, children and a card key. Nothing is resolved: an
+    id refusal would mean a lookup happened, and a `BUDGET` or a level gate would
+    mean a rule half-ran. None of it is read, so the body carries only `error`,
+    the code docs/06 names, with no ids in details.
     """
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
@@ -188,17 +186,18 @@ async def test_not_implemented_leaves_the_board_silent(played) -> None:
 
 
 def test_not_implemented_comes_before_the_gate_its_row_declares(played, call) -> None:
-    """docs/05's L1 `record_review` sentence, at the only tier M1 has.
+    """The boundary answers before any gate its row declares.
 
-    docs/05 promises an L1 agent calling `record_review` gets a permission error and
-    never a silent pass. M1 has no review service to gate — so the answer is
-    `NOT_IMPLEMENTED`, which is a refusal and cannot be mistaken for a recorded
-    review; the level gate the row declares lands in M2 with the rule behind it.
+    docs/05's L1 `record_review` sentence moved with the built tool: an L1 agent
+    calling `record_review` now gets `LEVEL_REQUIRED` from the review service,
+    pinned in tests/test_reviews_module.py. What stays at the boundary: an L1
+    agent calling a declared row is refused the boundary, not a gate the
+    boundary does not enforce — a refusal either way, never a silent pass.
     """
 
-    token = _agent(call, "l1-reviewer", 1)
-    answer = _call(token, "record_review", DECLARED_CALLS["record_review"])
-    assert answer["error"]["code"] == "NOT_IMPLEMENTED", "an L1 review call was silently passed"
+    token = _agent(call, "l1-caller", 1)
+    answer = _call(token, "create_subtask", DECLARED_CALLS["create_subtask"])
+    assert answer["error"]["code"] == "NOT_IMPLEMENTED", "an L1 call was silently passed"
     assert set(answer) == {"error"}, "the body is the boundary's one answer, nothing else"
     assert answer["error"].get("details") is None, "the refusal names no actor and no board ids"
 
@@ -207,9 +206,10 @@ def test_a_live_attempt_still_gets_not_implemented(played, call) -> None:
     """The refusal is about the missing service, not about the arguments being fake.
 
     A card moved to `ready` and picked by an agent leaves a live lease and a real
-    attempt row — the exact target `record_review` and `request_merge` would act on —
-    and the answer is still the boundary: the grant is M2's, and the door gives the
-    card no stage it did not earn and no audit row it did not write.
+    attempt row — the exact target `request_merge` would act on — and the answer
+    is still the boundary: the grant is M2's, and the door gives the card no stage
+    it did not earn and no audit row it did not write. (`record_review` acted on
+    the same target from KBN-73; tests/test_reviews_module.py walks it.)
     """
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
@@ -218,7 +218,7 @@ def test_a_live_attempt_still_gets_not_implemented(played, call) -> None:
     claimed = asyncio.run(_claimed(token))
     assert claimed["card"] == "KBN-1", "the pick took another card"
     before = asyncio.run(_written())
-    for name in ("record_review", "request_merge"):
+    for name in ("request_merge",):
         arguments = dict(DECLARED_CALLS[name], attempt_id=claimed["attempt"])
         answer = _call(tokens["kaban"], name, arguments)
         assert answer["error"]["code"] == "NOT_IMPLEMENTED", "a live attempt made it start acting"

@@ -2,9 +2,10 @@
 
 Three tiers, all against a real board, a real bearer and a real MCP client:
 
-* discovery — the door offers the whole docs/06 table, in its order: the 18 tools
-  M1 builds, the four declared boundaries installed alongside them since KBN-7 and
-  answering the named refusal (tests/test_boundary_tools.py reads those refusals),
+* discovery — the door offers the whole docs/06 table, in its order: the tools
+  M1 builds, the declared boundaries installed alongside them since KBN-7 and
+  answering the named refusal (tests/test_boundary_tools.py reads those refusals;
+  `record_review` left the boundary list with M2's review service, KBN-73),
   and the amended rows' argument shapes are what the client reads back as a schema;
 * equality — `list_cards`, `get_card` and `get_card_raw` over the wire answer
   byte-for-byte what the service layer answers, so the door is a transport over
@@ -37,8 +38,8 @@ from kabanai.modules.cards.service import find_card, list_rows, payload, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-#: docs/06's whole table, in the doc's own order: the 19 tools M1 builds and the
-#: four declared boundaries KBN-7 installs beside them, so a client discovers the
+#: docs/06's whole table, in the doc's own order: the tools this build acts and
+#: the declared boundaries KBN-7 installs beside them, so a client discovers the
 #: gap instead of guessing that a missing tool is a bug.
 DOCS06_TABLE = [
     "whoami",
@@ -67,9 +68,10 @@ DOCS06_TABLE = [
 ]
 #: docs/06's "Declared, not built": declared until M2 builds the service behind
 #: each. They are installed, and answer that named refusal instead of a rule —
-#: tests/test_boundary_tools.py reads those four refusals and proves the board stays
-#: silent across them.
-DECLARED_NOT_BUILT = frozenset({"create_subtask", "split_card", "record_review", "request_merge"})
+#: tests/test_boundary_tools.py reads those three refusals and proves the board
+#: stays silent across them. `record_review` left the set with KBN-73's review
+#: service; tests/test_reviews_module.py walks the built tool.
+DECLARED_NOT_BUILT = frozenset({"create_subtask", "split_card", "request_merge"})
 
 
 async def _wire(token: str, tool: str, arguments: dict) -> dict:
