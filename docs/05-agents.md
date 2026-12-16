@@ -199,7 +199,13 @@ blowup). Once the wrapper exists, it — not the agent — is responsible for:
 
 The agent is *allowed* to call `post_debrief` itself with a richer
 summary — the wrapper only fills gaps the agent left. First debrief wins,
-wrapper appends `{"auto": true}` fields to it rather than replacing.
+and the board's closed-attempt semantics are what enforce it: a second
+`post_debrief` on a closed attempt writes nothing for the same
+`failure_class` and answers `ILLEGAL_MOVE` otherwise (06-conventions), so
+no filing can add fields to a debrief already stored. The wrapper's
+`{"auto": true}` fields therefore ride on **its own** filing, made only
+while the attempt still reads `leased` in the history; an agent's debrief
+that already exists is never replaced and never appended to.
 
 ## Session driver (the shim)
 
