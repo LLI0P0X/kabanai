@@ -65,10 +65,22 @@ class WorkerSettings(BaseModel):
 
     Distinct from the server's `SystemSettings`: this is the agent host's own
     config, read by the wrapper process, which holds no database.
+
+    `heartbeat_min` mirrors the board's `worker.heartbeat_min` (docs/09: the
+    `worker.*` keys belong to the wrapper) under the KBN-76 open-point-2
+    reading: the wrapper does not import the server package, so the host
+    declares its own copy and the heartbeat duty reads it here. No board read
+    checks the two against each other — a host that drifts past the lease TTL
+    finds out when its lease expires between touches. `runs_dir` is the root
+    docs/05 duty 5 names: transcripts land at
+    `<runs_dir>/<date>/<card>-<attempt>.jsonl` on the agent host's local disk,
+    never inside the board DB (docs/09).
     """
 
     model_config = CLOSED
     git: GitSettings = GitSettings()
+    heartbeat_min: int = 10
+    runs_dir: str = "~/.kabanai/runs"
 
 
 def load_settings(path: str | None = None) -> WorkerSettings:
@@ -77,8 +89,10 @@ def load_settings(path: str | None = None) -> WorkerSettings:
     The path is the argument, else `KABANAI_WORKER_CONFIG`, else
     `DEFAULT_CONFIG_PATH`. A file that does not exist yields the defaults — the
     host may declare nothing and still run. The file is TOML whose top-level
-    keys are the model's groups (`[git]`), validated against the closed model so
-    a typo fails loudly.
+    keys are the model's groups (`[git]`) and its scalars (`heartbeat_min`,
+    `runs_dir` — TOML places a scalar before any table, and a scalar set inside
+    a table is refused by the closed model), validated against the closed model
+    so a typo or a misplaced key fails loudly.
     """
 
     resolved = path or os.environ.get(CONFIG_PATH_ENV) or DEFAULT_CONFIG_PATH

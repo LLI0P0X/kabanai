@@ -1,11 +1,12 @@
 """The wrapper's door to the board (docs/09: the worker never opens the board DB).
 
-The git duty writes to the board only through the board's own verbs — it is an
+The wrapper writes to the board only through the board's own verbs — it is an
 MCP client, never a writer into server tables (docs/09 one-write-path, CLAUDE.md).
-This protocol names the verbs the git duty calls; the concrete MCP client over the
+This protocol names the verbs the duties call — the git duty's since KBN-76, the
+close and heartbeat duties' since KBN-77; the concrete MCP client over the
 board's HTTP door is the runner loop's concern (a later card), and the tests
 inject an in-process implementation that drives the board through its own MCP door
-(tests/test_wrapper_git.py).
+(tests/test_wrapper_git.py, tests/test_wrapper_close.py).
 
 Refusals are part of the contract (CLAUDE.md): when the board refuses a call it
 answers a body carrying a named `code` and `details`. `unwrap` turns that body into
@@ -56,9 +57,11 @@ def unwrap(response: dict[str, Any]) -> dict[str, Any]:
 
 
 class BoardClient(Protocol):
-    """The board verbs the git duty calls (docs/06 `link_branch`, `report_branch_state`,
-    `get_card_raw`). Each answers the tool's body; `unwrap` turns a refusal into a
-    `BoardRefusal`. The wrapper never writes a server table directly.
+    """The board verbs the wrapper's duties call (docs/06 `get_card_raw`,
+    `link_branch`, `report_branch_state` for the git duty; `get_attempts`,
+    `post_debrief` and `heartbeat` for the close and heartbeat duties, KBN-77).
+    Each answers the tool's body; `unwrap` turns a refusal into a `BoardRefusal`.
+    The wrapper never writes a server table directly.
     """
 
     async def get_card_raw(self, card_key: str) -> dict[str, Any]: ...
@@ -67,4 +70,19 @@ class BoardClient(Protocol):
 
     async def report_branch_state(
         self, card_key: str, branch: str, state: str, head_sha: str | None = None
+    ) -> dict[str, Any]: ...
+
+    async def get_attempts(self, card_key: str, limit: int | None = None) -> dict[str, Any]: ...
+
+    async def post_debrief(
+        self,
+        attempt_id: str,
+        failure_class: str,
+        summary: str,
+        pointers: dict[str, Any],
+        suggestion: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def heartbeat(
+        self, attempt_id: str | None = None, project: str | None = None
     ) -> dict[str, Any]: ...
