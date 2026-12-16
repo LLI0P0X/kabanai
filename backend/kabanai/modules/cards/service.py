@@ -168,6 +168,61 @@ LIST_COLUMNS: Mapping[str, Mapping[str, Any]] = {
     },
 }
 
+#: The stages a split is allowed from and the two words `keep` takes (docs/06's
+#: `split_card` row, KBN-75). The M1 row stated the effect and named neither;
+#: these are the rules the card's description answers — the parent leaves
+#: `in_progress`/`refinement` — named here once, the way `reviews.service` names
+#: its verdicts, because a stage the marking would silently skip, or a third
+#: keep word, would be a mode nobody chose.
+SPLIT_STAGES: frozenset[str] = frozenset({"refinement", "in_progress"})
+KEEP_NONE = "none"
+KEEP_SUMMARY = "summary"
+KEEP_MODES: frozenset[str] = frozenset({KEEP_NONE, KEEP_SUMMARY})
+
+#: The child object docs/06's row types (KBN-75 filled the hole the M1 row
+#: left: `children: [...]` untyped). The six required keys are what a
+#: one-session-sized child is made of — docs/04's field reference, and the
+#: `review_queue` gate's reading of the child's own acceptance items and
+#: verification commands (02-rules) — and the two optional ones are
+#: refinement's other outputs: 02 names `docs_notes`, and 04 calls
+#: `context_pointers` the context-economy lever. `labels` and `min_level` are
+#: deliberately not carried: KBN-74's recorded reading gives the child clean
+#: labels, and the default level is the L1 size docs/10's M2 walk names.
+CHILD_REQUIRED: tuple[str, ...] = (
+    "title_en",
+    "description_en",
+    "acceptance",
+    "verification",
+    "priority",
+    "domain",
+)
+CHILD_OPTIONAL: tuple[str, ...] = ("docs_notes", "context_pointers")
+#: The outer kind each key of a child object holds — the ask the SDK's
+#: `list[dict]` cannot type, read here before `create` is handed it (the
+#: `post_debrief` pointers precedent: the outer kind only, `MALFORMED_ARGUMENT`
+#: naming the key and the found kind). The full grammar of the values is
+#: `create`'s: the caps and `require_list_shape` exactly as any create answers.
+CHILD_KINDS: Mapping[str, type] = {
+    "title_en": str,
+    "description_en": str,
+    "priority": int,
+    "domain": str,
+    "acceptance": list,
+    "verification": list,
+    "docs_notes": str,
+    "context_pointers": list,
+}
+#: The words the kind refusal above names, one per kind.
+CHILD_KIND_WORDS: Mapping[type, str] = {str: "a string", int: "an integer", list: "a list"}
+
+#: The text `keep=summary` writes onto the parent: a pointer set first (docs/04
+#: "Pointers over prose") naming the siblings by key, then the one sentence
+#: that says what the card itself is now. A module constant, not a `guidance.*`
+#: setting: this card adds no setting key, and docs/09's guidance table names
+#: none for this text — if the board later wants it operator-tunable, that
+#: table is where the key belongs (the `guidance.timeout_debrief` pattern).
+SPLIT_SUMMARY = "Split into siblings: {keys}. This card is kept as the record of what it became."
+
 
 def _shape_refusal(column: str, value: Any, why: str) -> Rejected:
     """The docs/06 `MALFORMED_ARGUMENT` service case for a badly shaped list column.
@@ -585,6 +640,281 @@ async def create_subtask(
         actor_id=actor_id,
     )
     return await find_card(conn, child.id)
+
+
+async def split(
+    conn,
+    *,
+    card_ref: str,
+    actor_id: str,
+    children: list[dict],
+    keep: str,
+) -> dict[str, Any]:
+    """docs/06's `split_card`: one coarse card becomes its siblings, one transaction.
+
+    The refinement tool par excellence. Every child is a `create` away — the one
+    writer of a card row — so the caps and the pre-mint list guard apply to each
+    child exactly as they apply to any create (KBN-48), each child carries a
+    `split_from` link naming the parent, and the parent's marking per `keep`
+    lands in the caller's one transaction beside them: a refused child writes
+    nothing, costs the parent nothing and consumes no card number, because the
+    transaction is one transaction. The alternative the card recorded and did
+    not build — creating the children that fit and refusing the rest — would
+    leave a parent split in half by a cap nobody chose.
+
+    The readings this function carries, each the narrow one the card asked to
+    have recorded rather than assumed:
+
+    * **Stage and actor** (docs/06's row stated the effect and named neither):
+      a split is allowed from `refinement` — the stage 02 names for decomposing
+      — and from `in_progress`, where a worker discovers the card is too coarse;
+      any other stage answers `ILLEGAL_MOVE` naming the legal pair. The level
+      gate is the board's own, as the row declares it: an agent below
+      `stage.refinement` is refused `LEVEL_REQUIRED` here — splitting is
+      refinement work, as `create_subtask`'s gate is — and a human carries no
+      level (docs/05) while the row names no role, so none is asked. From
+      `in_progress` the 02 ownership guard bites as it does for every move out
+      of that stage: the live lease holder, or the last attempt's actor when no
+      lease is live (`STALE_LEASE` / `NOT_LEASE_HOLDER`) — the split deals with
+      the card's work, and who may decompose a card under lease belongs to
+      whoever holds it, whichever `keep` mode follows.
+    * **The marking is the split's own act, not a `move_stage` edge.** `done`
+      is not in `in_progress`'s legal set (02's machine), so `keep=none` cannot
+      ride `move` — and the `done` ledger gate does not judge it either: the
+      gate reads a claim of completion (02-rules), and the split claims a
+      decomposition, the work living on in the siblings, each of which its own
+      `done` gate will judge. docs/02's diagram draws the `parent → done` note
+      as the split's own arrow for exactly this reason.
+    * **The parent's own attempt and ledger rows are untouched.** 07: a ledger
+      row is not rewritten after the fact — every existing row stays as the
+      record of what was believed, and the split neither fabricates a `merged`
+      report nor closes the attempt the parent's actor holds. The `partial`
+      outcome that 03 says is "normally followed by `split_card`" is the
+      producer's own close, filed before or after by the same rules; this
+      function writes no attempt row and no ledger row.
+    * **`keep=summary` keeps the stage it was in** ("keeps" read literally) and
+      makes the card a summary card by its text: `description_en` is rewritten
+      to a pointer set naming the siblings by key (04 "Pointers over prose"),
+      `canonical_hash` recomputed the way `update` recomputes it, the rewrite
+      measured as any description write is (09-config), and the `split_from`
+      rows are the link record of what it became. `keep=none` writes no text —
+      the closed card's words stay as the record of what it was.
+    * **Child stages** follow the `create_subtask` inheritance this module
+      records: a `refinement` parent shapes a `ready` child — the case
+      docs/10's M2 walk needs, an L1 agent completing one sibling — and an
+      `in_progress` parent a `refinement` one, where its own shaping pass
+      happens. No branch is minted: docs/10 lists branch-creation policy
+      beside `split_card`, not inside it, and `link_branch` (M1) is how a
+      sibling gets its branch.
+    """
+
+    # The ask is read before the board (the `record_review` precedent, KBN-73):
+    # every refusal below writes nothing, and the caller files again.
+    if keep not in KEEP_MODES:
+        raise reject(
+            ILLEGAL_MOVE,
+            f"keep must be one of {sorted(KEEP_MODES)}: the marking branches on the "
+            "two words, and a third would be a mode nobody chose",
+            legal=sorted(KEEP_MODES),
+        )
+    if not isinstance(children, list):
+        raise reject(
+            MALFORMED_ARGUMENT,
+            "children is carried as a list of child objects, one per sibling",
+            details={
+                "field": "children",
+                "expected": "a JSON array of child objects",
+                "found": type(children).__name__,
+            },
+        )
+    if not children:
+        raise reject(
+            MALFORMED_ARGUMENT,
+            "a split creates the siblings it names, and an empty list names none",
+            details={
+                "field": "children",
+                "expected": "one or more child objects",
+                "received": children,
+            },
+        )
+    for index, child in enumerate(children):
+        if not isinstance(child, dict):
+            raise reject(
+                MALFORMED_ARGUMENT,
+                f"child {index} is an object the child shape types, not {type(child).__name__}",
+                details={"child": index, "expected": "an object", "found": type(child).__name__},
+            )
+        missing = [key for key in CHILD_REQUIRED if key not in child]
+        if missing:
+            raise reject(
+                MALFORMED_ARGUMENT,
+                f"child {index} is missing {', '.join(missing)}; the shape docs/06's row "
+                "types carries every sibling's acceptance items and verification commands",
+                details={
+                    "child": index,
+                    "missing": missing,
+                    "expected": sorted(CHILD_REQUIRED + CHILD_OPTIONAL),
+                },
+            )
+        unknown = sorted(set(child) - set(CHILD_KINDS))
+        if unknown:
+            raise reject(
+                MALFORMED_ARGUMENT,
+                f"child {index} carries {', '.join(unknown)}, which the child shape does not type",
+                legal=sorted(CHILD_KINDS),
+                details={"child": index, "unknown": unknown},
+            )
+        for key in sorted(set(child) & set(CHILD_KINDS)):
+            value = child[key]
+            # `bool` is an `int` in Python, and a priority of `true` is a value
+            # the docs/04 range check would read as 1 — the outer kind guard
+            # refuses it here, by name, before `create` ever sees it.
+            wrong_kind = not isinstance(value, CHILD_KINDS[key]) or (
+                CHILD_KINDS[key] is int and isinstance(value, bool)
+            )
+            if wrong_kind:
+                raise reject(
+                    MALFORMED_ARGUMENT,
+                    f"child {index}'s {key} holds {type(value).__name__}, not "
+                    f"{CHILD_KIND_WORDS[CHILD_KINDS[key]]}",
+                    details={
+                        "child": index,
+                        "key": key,
+                        "expected": CHILD_KIND_WORDS[CHILD_KINDS[key]],
+                        "found": type(value).__name__,
+                    },
+                )
+
+    parent = await find_card(conn, card_ref)
+    settings = await resolve(conn, parent.project_id)
+
+    level = await agent_level(conn, project_id=parent.project_id, actor_id=actor_id)
+    if level is not None and level < settings.stage.refinement:
+        raise reject(
+            LEVEL_REQUIRED,
+            f"splitting {parent.key} needs level {settings.stage.refinement}; "
+            f"the actor is at {level}",
+            details={"required": settings.stage.refinement, "actual": level},
+        )
+
+    if parent.stage not in SPLIT_STAGES:
+        raise reject(
+            ILLEGAL_MOVE,
+            f"{parent.key} can only be split from {sorted(SPLIT_STAGES)}; it is in "
+            f"{parent.stage}",
+            legal=sorted(SPLIT_STAGES),
+        )
+
+    if parent.stage == "in_progress":
+        # The 02 ownership guard, read exactly as `move` reads it when leaving
+        # `in_progress`: the live lease if one is alive, otherwise the attempt
+        # row last recorded on the card.
+        lease = await live_lease(conn, card_id=parent.id)
+        latest = await latest_attempt(conn, card_id=parent.id)
+        if lease is not None:
+            owner = lease.actor_id
+        elif latest is not None:
+            owner = latest.actor_id
+        else:
+            owner = None
+        if owner != actor_id:
+            raise reject(
+                STALE_LEASE if lease is not None else NOT_LEASE_HOLDER,
+                f"only the lease holder may split {parent.key} out of in_progress "
+                f"(the card is owned by {owner or 'no'} actor)",
+                details={"lease_actor_id": lease.actor_id if lease is not None else None},
+            )
+
+    # The writes, all in the caller's one transaction: every child minted and
+    # linked, then the parent marked. A refusal anywhere above this line, or a
+    # cap refusal inside `create`, rolls all of it back — the card sequence
+    # bumps and rolls back with the transaction (docs/09), so a refused split
+    # consumes no number.
+    child_stage = "ready" if parent.stage == "refinement" else "refinement"
+    rows = []
+    for child in children:
+        row = await create(
+            conn,
+            project_ref=parent.project_id,
+            actor_id=actor_id,
+            title=child["title_en"],
+            description=child["description_en"],
+            acceptance=child["acceptance"],
+            verification=child["verification"],
+            context_pointers=child.get("context_pointers"),
+            docs_notes=child.get("docs_notes"),
+            priority=child["priority"],
+            domain=child["domain"],
+            stage=child_stage,
+        )
+        await link(
+            conn,
+            from_ref=row.id,
+            to_ref=parent.id,
+            type="split_from",
+            actor_id=actor_id,
+        )
+        rows.append(row)
+    keys = ", ".join(row.key for row in rows)
+
+    if keep == KEEP_NONE:
+        # The split's own act, not a `move` (the docstring's reading): the stage
+        # is written directly and the `card.moved` row says what happened and
+        # why, in the same transaction.
+        await write_fields(conn, parent.id, {"stage": "done"})
+        await publish(
+            conn,
+            module=MODULE,
+            type="card.moved",
+            project_id=parent.project_id,
+            card_id=parent.id,
+            actor_id=actor_id,
+            payload={
+                "from_stage": parent.stage,
+                "to_stage": "done",
+                "reason": f"split into siblings: {keys}",
+            },
+        )
+        marked = "done"
+    else:
+        summary = SPLIT_SUMMARY.format(keys=keys)
+        require_words("card.description", summary, settings.limits.description_words)
+        merged = {
+            **parent.model_dump(mode="json"),
+            "description_en": summary,
+            "canonical_hash": hash_token(parent.title_en + summary),
+        }
+        require_tokens(
+            "card.payload",
+            _payload_text(
+                merged,
+                key=parent.key,
+                blockers=await blocker_keys(conn, card_id=parent.id),
+                debriefs=await debriefs(conn, card_ref=parent.id),
+            ),
+            settings.limits.card_payload_tokens,
+        )
+        await write_fields(
+            conn,
+            parent.id,
+            {"description_en": summary, "canonical_hash": merged["canonical_hash"]},
+        )
+        await publish(
+            conn,
+            module=MODULE,
+            type="card.updated",
+            project_id=parent.project_id,
+            card_id=parent.id,
+            actor_id=actor_id,
+            payload={"fields": ["canonical_hash", "description_en"]},
+        )
+        marked = parent.stage
+
+    return {
+        "key": parent.key,
+        "stage": marked,
+        "children": [{"key": row.key, "stage": row.stage} for row in rows],
+    }
 
 
 async def update(

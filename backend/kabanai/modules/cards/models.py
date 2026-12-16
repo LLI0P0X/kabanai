@@ -98,8 +98,8 @@ LINK_TYPES: frozenset[str] = frozenset({"blocked_by", "parent", "relates", "spli
 #: (`{card_key, type: blocked_by, to_card_key, reason}`), and `blocked_by` is the only
 #: link the board derives a stage from — the row the `env` failure class writes without
 #: asking anyone, and the undo docs/10 owes in the same milestone. The other three types
-#: are written by machinery docs/10 puts at M2 — `split_card` (still declared) would
-#: write `split_from`, and `create_subtask` (built, KBN-74) writes `parent` — and no row
+#: are written by machinery docs/10 puts at M2 — `split_card` (built, KBN-75) writes
+#: `split_from`, and `create_subtask` (built, KBN-74) writes `parent` — and no row
 #: of this build names their undo yet: `unlink_card` refuses them rather than offering a
 #: delete for a link no undo reaches.
 UNLINK_TYPES: frozenset[str] = frozenset({"blocked_by"})

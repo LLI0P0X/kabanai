@@ -12,12 +12,13 @@ A refusal is rendered here, once: the SDK swallows an unhandled exception into
 letting `Rejected` escape would lose the code, the message and the `legal` set the
 docs name as the contract.
 
-`TOOLS` is the registry the door installs, in the order of the docs/06 table. The two
-declared boundaries of that table (`split_card`, `request_merge`) are installed as
-well, so a client discovers the boundary instead of guessing that a missing tool is a
-bug: 21 tools act and 2 answer the named refusal without reading the board.
-`record_review` left the boundary list when M2 built the review service behind it
-(KBN-73), and `create_subtask` when M2 built the child mint behind it (KBN-74).
+`TOOLS` is the registry the door installs, in the order of the docs/06 table. The one
+declared boundary of that table (`request_merge`) is installed as well, so a client
+discovers the boundary instead of guessing that a missing tool is a bug: 22 tools act
+and 1 answers the named refusal without reading the board. `record_review` left the
+boundary list when M2 built the review service behind it (KBN-73), `create_subtask`
+when M2 built the child mint behind it (KBN-74), and `split_card` when M2 built the
+split behind it (KBN-75).
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from ..modules.cards.service import (
 )
 from ..modules.cards.service import create_subtask as mint_subtask
 from ..modules.cards.service import move as move_card
+from ..modules.cards.service import split as split_parent
 from ..modules.cards.service import update as write_fields_through
 from ..modules.gitops.service import ledger as ledger_of
 from ..modules.gitops.service import link as link_branch_of
@@ -705,14 +707,30 @@ async def split_card(
     children: list[dict],
     keep: str,
 ) -> dict[str, object]:
-    """docs/06 `split_card`: declared, not built until M2.
+    """docs/06 `split_card`: the coarse card becomes its siblings in one transaction.
 
-    `{card_key, children: [...], keep: "none|summary"}` — "the refinement tool par
-    excellence" in docs/06's own words: it would atomically create children and mark the
-    parent with `split_from` links, which is a cards rule M2 builds.
+    Every rule is `cards.service.split`'s — the level gate, the stage and
+    ownership rules, the per-child caps and the pre-mint list guard, the
+    `split_from` links and the parent's marking per `keep` — all in the one
+    transaction this handler opens, so a refused child costs the parent nothing
+    and consumes no card number. This handler holds no check of its own: it
+    resolves the bearer against the card's project like every card-scoped tool,
+    says which parent and who is calling, and forwards the row's typed arguments
+    untouched.
     """
 
-    return _boundary("split_card", "M2")
+    try:
+        async with transaction() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            return await split_parent(
+                conn,
+                card_ref=card_key,
+                actor_id=actor,
+                children=children,
+                keep=keep,
+            )
+    except Rejected as exc:
+        return refusal(exc)
 
 
 async def record_review(
