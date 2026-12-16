@@ -30,15 +30,24 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-where = ["backend"]
+# `backend/` holds the server package `kabanai`; `worker/` holds the runner
+# wrapper `kabanai_worker` (docs/09 layout). Both are found and installed, so the
+# wrapper is importable at runtime and from the tests exactly the way `kabanai`
+# is. Two packages under two roots make the editable install finder-based rather
+# than a plain path `.pth`, which pyright cannot read statically — that is what
+# `extraPaths` below is for. The wrapper is a separate top-level package with its
+# own process boundary (docs/09); at this milestone it is stdlib-plus-pydantic, so
+# it adds no dependency of its own.
+where = ["backend", "worker"]
 include = ["kabanai*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-# The package lives under `backend/`, so `kabanai` is importable from the tests
-# exactly the way alembic's `prepend_sys_path` and the `kabanai` CLI entry point do.
-pythonpath = ["backend"]
+# The packages live under `backend/` and `worker/`, so `kabanai` and
+# `kabanai_worker` are importable from the tests exactly the way alembic's
+# `prepend_sys_path` and the `kabanai` CLI entry point do.
+pythonpath = ["backend", "worker"]
 
 [tool.ruff]
 target-version = "py313"
@@ -55,6 +64,11 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PIE"]
 
 [tool.pyright]
 pythonVersion = "3.13"
+# The editable install of two packages under two roots (`backend/`, `worker/`) is
+# finder-based, and pyright cannot read that finder statically, so it would report
+# every `kabanai` / `kabanai_worker` import as unresolved. These are the source
+# roots pyright resolves them from instead.
+extraPaths = ["backend", "worker"]
 # `tmp/` holds probes, temp boards and working copies of modules. It is excluded
 # from git (`.gitignore`) and ruff honours that, but pyright does not read
 # `.gitignore` — it walks the directory as it stands. Without this line a
