@@ -3,11 +3,12 @@
 The wrapper is the agent host's process. It never opens the board DB (docs/09:
 MCP + HTTPS only), and the board stores no git-host field and exposes no read
 that answers a project's git namespace — so the operational constants the git
-duty needs live here, host-side, as a closed model. This is the third door
-docs/09's config philosophy names for the wrapper: not an import of the server
-package (which would couple the two and still could not reach a per-project
-value without the DB), not a duplicated server model (two sources of truth),
-but a host-side config file resolved over built-in defaults.
+duty needs live here, host-side, as a closed model. The docs name no config
+door for the wrapper — docs/09's config philosophy is the server's settings
+model — so the host-side reading is the one KBN-76 open point 2 records,
+chosen over importing the server package (which would couple the two and
+still could not reach a per-project value without the DB), or a duplicated
+server model (two sources of truth).
 
 No magic numbers (CLAUDE.md): every constant is a named key with a default
 here, never a literal in a service. The model is closed (`extra="forbid"`) so
@@ -42,12 +43,13 @@ class GitSettings(BaseModel):
 
     `repo_cache_dir` is the per-host clone cache root; the per-project clone is
     `<repo_cache_dir>/<project>.git` (docs/07-layout). `worktree_dir` is the
-    directory under it that holds the per-attempt worktrees
-    (`<repo_cache_dir>/<worktree_dir>/<KEY>-<attempt6>/`, KBN-76 open point 4
-    records that reading). `branch_prefix` and `default_branch` mirror the
-    board's `git.*` settings. `git_hosts` maps a project name to its git-host
-    URL — the remote the clone is made against; the board stores no such field,
-    so the host declares it.
+    directory under it that holds the per-attempt worktrees,
+    `<repo_cache_dir>/<worktree_dir>/<KEY>-<attempt6>/`: docs/07's execution
+    layout names `worktrees/<KEY>-<attempt6>/`, and the wrapper reads
+    `<attempt6>` as the attempt id's first six characters. `branch_prefix` and
+    `default_branch` mirror the board's `git.*` settings. `git_hosts` maps a
+    project name to its git-host URL — the remote the clone is made against;
+    the board stores no such field, so the host declares it.
     """
 
     model_config = CLOSED
