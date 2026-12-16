@@ -170,6 +170,44 @@ class DoorBoard:
             {"card_key": card_key, "branch": branch, "state": state, "head_sha": head_sha},
         )
 
+    # The close and heartbeat duties' verbs (KBN-77 extended the protocol; the
+    # git duty's tests above never call these — the double carries the whole
+    # protocol the way the production MCP client will).
+
+    async def get_attempts(self, card_key: str, limit: int | None = None) -> dict[str, Any]:
+        arguments: dict[str, Any] = {"card_key": card_key}
+        if limit is not None:
+            arguments["limit"] = limit
+        return await self._call("get_attempts", arguments)
+
+    async def post_debrief(
+        self,
+        attempt_id: str,
+        failure_class: str,
+        summary: str,
+        pointers: dict[str, Any],
+        suggestion: str | None = None,
+    ) -> dict[str, Any]:
+        arguments: dict[str, Any] = {
+            "attempt_id": attempt_id,
+            "failure_class": failure_class,
+            "summary": summary,
+            "pointers": pointers,
+        }
+        if suggestion is not None:
+            arguments["suggestion"] = suggestion
+        return await self._call("post_debrief", arguments)
+
+    async def heartbeat(
+        self, attempt_id: str | None = None, project: str | None = None
+    ) -> dict[str, Any]:
+        arguments: dict[str, Any] = {}
+        if attempt_id is not None:
+            arguments["attempt_id"] = attempt_id
+        if project is not None:
+            arguments["project"] = project
+        return await self._call("heartbeat", arguments)
+
 
 @dataclass
 class Env:
