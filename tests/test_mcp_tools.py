@@ -5,9 +5,10 @@ Three tiers, all against a real board, a real bearer and a real MCP client:
 * discovery — the door offers the whole docs/06 table, in its order: the tools
   M1 builds, the declared boundaries installed alongside them since KBN-7 and
   answering the named refusal (tests/test_boundary_tools.py reads those refusals;
-  `record_review` left the boundary list with M2's review service, KBN-73, and
-  `create_subtask` with M2's child mint, KBN-74 — tests/test_create_subtask.py
-  walks the built tool),
+  `record_review` left the boundary list with M2's review service, KBN-73,
+  `create_subtask` with M2's child mint, KBN-74, and `split_card` with M2's
+  split, KBN-75 — tests/test_create_subtask.py and tests/test_split_card.py
+  walk the built tools),
   and the amended rows' argument shapes are what the client reads back as a schema;
 * equality — `list_cards`, `get_card` and `get_card_raw` over the wire answer
   byte-for-byte what the service layer answers, so the door is a transport over
@@ -69,12 +70,13 @@ DOCS06_TABLE = [
     "get_branch",
 ]
 #: docs/06's "Declared, not built": declared until M2 builds the service behind
-#: each. They are installed, and answer that named refusal instead of a rule —
-#: tests/test_boundary_tools.py reads those two refusals and proves the board
-#: stays silent across them. `record_review` left the set with KBN-73's review
-#: service and `create_subtask` with KBN-74's child mint; tests/test_reviews_module.py
-#: and tests/test_create_subtask.py walk the built tools.
-DECLARED_NOT_BUILT = frozenset({"split_card", "request_merge"})
+#: it. It is installed, and answers that named refusal instead of a rule —
+#: tests/test_boundary_tools.py reads that refusal and proves the board stays
+#: silent across it. `record_review` left the set with KBN-73's review service,
+#: `create_subtask` with KBN-74's child mint and `split_card` with KBN-75's
+#: split; tests/test_reviews_module.py, tests/test_create_subtask.py and
+#: tests/test_split_card.py walk the built tools.
+DECLARED_NOT_BUILT = frozenset({"request_merge"})
 
 
 async def _wire(token: str, tool: str, arguments: dict) -> dict:

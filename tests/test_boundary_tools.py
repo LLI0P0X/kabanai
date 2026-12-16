@@ -1,30 +1,32 @@
-"""KBN-7's boundaries, less the two M2 built: the tools docs/06 declares but
-does not build — `split_card` and `request_merge`.
+"""KBN-7's boundaries, less the three M2 built: the tool docs/06 declares but
+does not build — `request_merge`.
 
-docs/06's "Declared, not built": those rows keep their signatures in the tool
-table — the cards and the 02/07 prose already name them — and the door installs
-them, so a client discovers the gap instead of guessing that a missing tool is a
+docs/06's "Declared, not built": that row keeps its signature in the tool
+table — the cards and the 02/07 prose already name it — and the door installs
+it, so a client discovers the gap instead of guessing that a missing tool is a
 bug. Every answer is the same body, `NOT_IMPLEMENTED` and a message naming the
 tool, and nothing else: a boundary resolves no names and reads no board, so it
 cannot answer a card refusal, an id refusal or a level gate that would each be
 a partial rule the doc promises a boundary is not.
 
-Two rows left this list as M2 built the service behind them, one per card:
+Three rows left this list as M2 built the service behind them, one per card:
 `record_review` (KBN-73, docs/05's L1 sentence pinned as the built tool's
-`LEVEL_REQUIRED` in tests/test_reviews_module.py) and `create_subtask` (KBN-74,
+`LEVEL_REQUIRED` in tests/test_reviews_module.py), `create_subtask` (KBN-74,
 its L1 refusal pinned as the built tool's `LEVEL_REQUIRED` in
-tests/test_create_subtask.py). The boundary cases below name rows that are
-still boundaries.
+tests/test_create_subtask.py) and `split_card` (KBN-75, its L1 refusal pinned
+as the built tool's `LEVEL_REQUIRED` in tests/test_split_card.py). The boundary
+cases below name the row that is still a boundary.
 
-What is asserted, through the same wire the built tools use: the two refusals are
-bodies rather than crashes even when the arguments name an attempt the board never made;
-the board is silent across both (its audit rows, one card's exact `updated_at` and the
-project's card count are what they were before the calls); the installed rows still
-advertise the argument shapes their table row requires and explain themselves in the
-discovery a client reads; the answer comes before any gate the row declares, so an L1
-agent calling `split_card` is refused rather than silently passed; and a live lease
-with a real attempt row still gets the boundary, so the refusal is about the service M2
-writes and not about the arguments being fake.
+What is asserted, through the same wire the built tools use: the refusal is a
+body rather than a crash even when the arguments name an attempt the board never
+made; the board is silent across it (its audit rows, one card's exact
+`updated_at` and the project's card count are what they were before the call);
+the installed row still advertises the argument shape its table row requires and
+explains itself in the discovery a client reads; the answer comes before any
+gate the row declares, so an L1 agent calling `request_merge` is refused rather
+than silently passed; and a live lease with a real attempt row still gets the
+boundary, so the refusal is about the service M2 writes and not about the
+arguments being fake.
 
 The CLI walk stays synchronous (the CLI owns an event loop, so it is never called from
 inside one) and reaches the wire through `asyncio.run` around a helper — the pattern
@@ -44,15 +46,13 @@ from kabanai.modules.cards.service import list_rows, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-#: docs/06's two declared rows, each called with the argument set the row declares.
+#: docs/06's declared row, called with the argument set the row declares.
 DECLARED_CALLS: dict[str, dict] = {
-    "split_card": {"card_key": "KBN-1", "children": [{"title_en": "one half"}], "keep": "none"},
     "request_merge": {"card_key": "KBN-1"},
 }
-#: the same rows' required arguments, as the table above declares them: a client
+#: the row's required arguments, as the table above declares them: a client
 #  writing the call in advance is only satisfied if the door still advertises them.
 DECLARED_REQUIRED: dict[str, list[str]] = {
-    "split_card": ["card_key", "children", "keep"],
     "request_merge": ["card_key"],
 }
 
@@ -150,10 +150,10 @@ async def test_the_door_offers_the_boundary_with_the_shape_its_row_declares() ->
 async def test_not_implemented_is_the_only_answer_a_boundary_gives(played) -> None:
     """The refusal is a body, and it is the same body whichever row is called.
 
-    The arguments name children and a card key. Nothing is resolved: an
-    id refusal would mean a lookup happened, and a `BUDGET` or a level gate would
-    mean a rule half-ran. None of it is read, so the body carries only `error`,
-    the code docs/06 names, with no ids in details.
+    The argument names a card key. Nothing is resolved: an id refusal would
+    mean a lookup happened, and a `BUDGET` or a level gate would mean a rule
+    half-ran. None of it is read, so the body carries only `error`, the code
+    docs/06 names, with no ids in details.
     """
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
@@ -182,15 +182,16 @@ def test_not_implemented_comes_before_the_gate_its_row_declares(played, call) ->
 
     The L1 example moved with the built tools: docs/05's L1 `record_review`
     sentence is pinned as the review service's `LEVEL_REQUIRED` in
-    tests/test_reviews_module.py (KBN-73), and `create_subtask`'s L1 refusal
-    is pinned the same way in tests/test_create_subtask.py (KBN-74). What
-    stays at the boundary: an L1 agent calling a declared row is refused the
-    boundary, not a gate the boundary does not enforce — a refusal either way,
-    never a silent pass.
+    tests/test_reviews_module.py (KBN-73), `create_subtask`'s L1 refusal is
+    pinned the same way in tests/test_create_subtask.py (KBN-74), and
+    `split_card`'s in tests/test_split_card.py (KBN-75). What stays at the
+    boundary: an L1 agent calling a declared row is refused the boundary, not
+    a gate the boundary does not enforce — a refusal either way, never a
+    silent pass.
     """
 
     token = _agent(call, "l1-caller", 1)
-    answer = _call(token, "split_card", DECLARED_CALLS["split_card"])
+    answer = _call(token, "request_merge", DECLARED_CALLS["request_merge"])
     assert answer["error"]["code"] == "NOT_IMPLEMENTED", "an L1 call was silently passed"
     assert set(answer) == {"error"}, "the body is the boundary's one answer, nothing else"
     assert answer["error"].get("details") is None, "the refusal names no actor and no board ids"

@@ -32,9 +32,9 @@ the read-back):
   gate reads the card's own pointer as well as the ledger's state — `cards.branch` is
   docs/03's "primary branch" and docs/07's `link` says it is what `done` checks;
 * `refinement -> done` is refused outright, label or no label: the `parent -> done` note
-  in docs/02 belongs to `split_card`, declared-not-built until M2 (docs/06), so at M1 the
-  stage machine gives `refinement` exactly one road out and research nobody read never
-  becomes a closed card;
+  in docs/02 belongs to `split_card` (built at M2, KBN-75, docs/06) — its marking is the
+  split's own act, not a `move_stage` edge — so the stage machine still gives `refinement`
+  exactly one road out and research nobody read never becomes a closed card through it;
 * and every refusal answers `ILLEGAL_MOVE` naming what the gate read, the docs/06
   contract: a refusal the caller can act on, not a silent `done`. The one the card's own
   pointer refuses is spelled out in the last test: its sentence names the branch the card
@@ -179,9 +179,10 @@ def test_a_spike_cannot_be_closed_without_being_read(played, call, refusal_code)
 
     A `spike` at `refinement` asked to close is refused by the stage machine, and the
     refusal names the one road out of that stage. docs/02's `parent -> done` note belongs
-    to `split_card`, declared-not-built until M2 (docs/06), so at M1 no move enters
-    `done` from `refinement` for any label: research nobody read is exactly the output
-    this board cannot reconstruct afterwards.
+    to `split_card` (built at M2, KBN-75, docs/06) — its marking is the split's own act,
+    not a `move_stage` edge — so no `move_stage` move enters `done` from `refinement` for
+    any label: research nobody read is exactly the output this board cannot reconstruct
+    afterwards.
     """
 
     key = _add_spike(call, "does the runner wrap need a branch")
