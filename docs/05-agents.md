@@ -180,7 +180,7 @@ blowup). Once the wrapper exists, it — not the agent — is responsible for:
    host (`~/.kabanai/repos/<project>.git`, remote = the project's git host),
    fetch before the attempt, create the attempt worktree
    (`worktrees/<KEY>-<attempt6>/`) from the card branch, inject the
-   commit-msg hook, push the branch at attempt end, execute merges when the
+   `prepare-commit-msg` hook, push the branch at attempt end, execute merges when the
    board grants one (07-merging), and report branch state (status + head sha)
    to the board ledger. The board server never touches git (07-layout).
 2. **Skills sync**: pull `skills` rows for the project (shared + project),

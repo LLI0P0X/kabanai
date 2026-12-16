@@ -9,8 +9,10 @@ stale ones.
 
 ## Branch policy
 
-- Created **at refinement** by the refiner (L2 agent / human), registered via
-  `link_branch`, written to `cards.branch`.
+- Created when its work begins and registered via `link_branch`, written to
+  `cards.branch`: at **refinement** by the refiner (L2 agent / human) in the
+  runner-less MVP, or at **attempt start** by the wrapper when the card carries
+  no branch yet (M2, 05-runner).
 - Naming: `kaban/<KEY>-<slug>`, e.g. `kaban/KBN-42-upload-retry`.
   Slug from title, ≤ 4 words, lowercase.
 - Base: project default branch (`main`) unless the card has an unresolved
