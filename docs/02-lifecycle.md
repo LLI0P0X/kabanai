@@ -38,9 +38,11 @@ review_queue ──► in_review ──► done
 ```
 
 `done` has exactly one incoming arrow above. The `parent → done` note belongs to
-`split_card`, which is declared-not-built until M2 (06-tools), so at M1 **no move
-enters `done` from `refinement`**: a card that only needs research still walks
-through `review_queue` and `in_review` before it closes.
+`split_card`, which M2 built (KBN-75, 06-tools): the split's marking of its parent
+is the split's own act — written by the split's transaction, not by `move_stage` —
+so the machine's edge set is unchanged, and **no move enters `done` from
+`refinement`**: a card that only needs research still walks through
+`review_queue` and `in_review` before it closes.
 
 ### Rules
 
