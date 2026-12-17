@@ -208,6 +208,20 @@ class DoorBoard:
             arguments["project"] = project
         return await self._call("heartbeat", arguments)
 
+    async def get_skills(self, project: str) -> dict[str, Any]:
+        # The skills duty's verb (KBN-78 extended the protocol; the double
+        # carries the whole protocol the way the production MCP client will).
+        # The server-side read is **owed** — docs/06 names no skill verb until
+        # the skills library lands (10-M4) — so the door has no tool to call.
+        # The git and close duties never reach here; KBN-78's tests answer the
+        # verb with SkillsBoard over seeded rows. A call that lands here
+        # surfaces the owed read, never an empty list that would read as "the
+        # project has no skills".
+        raise NotImplementedError(
+            "the board has no skills read yet (KBN-78 open point 1: the "
+            "production implementation is owed to the skills library, 10-M4)"
+        )
+
 
 @dataclass
 class Env:
