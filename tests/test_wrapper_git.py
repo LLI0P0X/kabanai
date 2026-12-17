@@ -44,6 +44,7 @@ import httpx2
 import pytest
 from kabanai.core.config import resolve_system_settings
 from kabanai.mcp import Door
+from kabanai_worker.board import unwrap_pick
 from kabanai_worker.config import GitSettings, WorkerSettings
 from kabanai_worker.git import GitDuty, GitError, cleanup_worktree, slugify
 from mcp import Client
@@ -221,6 +222,23 @@ class DoorBoard:
             "the board has no skills read yet (KBN-78 open point 1: the "
             "production implementation is owed to the skills library, 10-M4)"
         )
+
+    # The loop's verbs (KBN-80 extended the protocol; the double carries the
+    # whole protocol the way the production MCP client will). Both door tools
+    # exist, so both are walked through it — `next_task` through the shipped
+    # `unwrap_pick` (NO_TASK is the ordinary answer, never a refusal), and
+    # `get_card` the rendered payload duty 3 pins as the initial prompt.
+
+    async def next_task(
+        self, project: str, domains: list[str] | None = None
+    ) -> dict[str, Any] | None:
+        arguments: dict[str, Any] = {"project": project}
+        if domains is not None:
+            arguments["domains"] = domains
+        return unwrap_pick(await self._call("next_task", arguments))
+
+    async def get_card(self, card_key: str) -> dict[str, Any]:
+        return await self._call("get_card", {"card_key": card_key})
 
 
 @dataclass

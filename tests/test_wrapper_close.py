@@ -136,8 +136,9 @@ async def _close(
     env: Env, key: str, attempt_id: str, result: SessionResult
 ) -> tuple[Any, CloseResult]:
     """Prepare the attempt's worktree, run the session's work over it, then run
-    the wrapper's guaranteed close — the order the runner loop (KBN-78) keeps:
-    close before cleanup, so the close sees the worktree as the session left it.
+    the wrapper's guaranteed close — the order the runner loop (KBN-80,
+    `loop.py`) keeps: close before cleanup, so the close sees the worktree as
+    the session left it.
     """
 
     prepared = await env.duty.prepare(key, attempt_id)
@@ -375,7 +376,7 @@ def test_the_wrapper_renews_a_quiet_lease(env: Env) -> None:
 def test_the_heartbeat_interval_has_its_first_reader() -> None:
     """`worker.heartbeat_min`'s host mirror finally has a reader (KBN-77 open
     point 2): the duty reads the interval from the host config, and the runner
-    loop (KBN-78) paces `renew_lease` by what this answers.
+    loop (KBN-80, `loop.py`) paces `renew_lease` by what this answers.
     """
 
     assert heartbeat_interval_s(WorkerSettings()) == 600
