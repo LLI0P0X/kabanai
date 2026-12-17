@@ -1,0 +1,110 @@
+/* The skeleton's chrome: seven columns side by side, cards stacked inside
+   them, chips for the fields docs/08 names. Layout only — the board's look is
+   not this card's work. */
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+
+.app-header {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.app-header h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.app-project {
+  font-weight: 600;
+}
+
+.columns {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  overflow-x: auto;
+  align-items: flex-start;
+}
+
+.column {
+  flex: 1 0 12rem;
+  min-width: 12rem;
+}
+
+.column-stage {
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 0.5rem;
+}
+
+.card {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.card header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.card-key {
+  font-family: monospace;
+}
+
+.card-title {
+  margin: 0.25rem 0;
+}
+
+.card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.chip {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+}
+
+.lanes {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.5rem 0.5rem 0;
+}
+
+.prompt {
+  max-width: 30rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+.prompt input {
+  width: 100%;
+  padding: 0.4rem;
+  margin: 0.25rem 0;
+  box-sizing: border-box;
+}
+
+.board-state {
+  padding: 1rem;
+}
+
+.board-error {
+  color: crimson;
+}

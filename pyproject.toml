@@ -75,4 +75,10 @@ extraPaths = ["backend", "worker"]
 # scratch `.py` anywhere under `tmp/` turns the gate red for a commit that never
 # touched it. The checked tree is `backend/` and `tests/`; scratch is not part of
 # it, so it is not part of the gate.
-exclude = ["tmp"]
+# `frontend/` is the TypeScript half of the stack (docs/09): pyright is the
+# Python gate, and TS typechecking belongs to `tsc`, which the frontend's build
+# script runs (`tsc --noEmit && vite build`). Measured (KBN-81, filing picture
+# 2): without this exclusion pyright walks the `.ts(x)` files and reports every
+# npm import as unresolved. One typechecker per language, each owning its own
+# gate — the choice is recorded on KBN-81 and named in its commit body.
+exclude = ["tmp", "frontend"]
