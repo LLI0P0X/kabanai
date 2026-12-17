@@ -77,6 +77,7 @@ from .repo import (
     insert_card,
     insert_link,
     link_targets,
+    linked_from,
     links_of,
     list_cards,
     open_ids,
@@ -1388,6 +1389,52 @@ async def unlink(
         actor_id=actor_id,
         payload={"type": type, "to_card": target.id, "reason": reason},
     )
+    return removed
+
+
+async def drop_blocked_by_to(conn, *, card_id: str, actor_id: str) -> list[str]:
+    """The merged report's dead-edge removal (docs/07-merging, KBN-79).
+
+    Removes every `blocked_by` row that **points at** `card_id` — the edges the
+    successor cards hold on a card that is now merged — and nothing else. The
+    write path is this module's because `card_links` is this module's table:
+    `gitops.service.report` calls it inside the merged report's one transaction,
+    the way the ledger asks `write_primary_branch` for the pointer half (docs/09's
+    one write path). Each removal is the `unlink_card` precedent's three facts in
+    one transaction — the delete, the successor's `updated_at` bump, and a
+    `card.unlinked` row of the successor that carried the edge — with the shape's
+    own "nothing was asked" reason: no caller stated one, and docs/07 names no
+    event of its own for the removal.
+
+    This is not `unlink` re-used: that function's guards are the tool's rules (an
+    agent may remove only the link it wrote, the reason is the caller's capped
+    prose, one edge per call), and the cleanup is the merge machinery's act — the
+    reporter need not be the author of any edge. Eligibility never waits on it
+    (docs/02: blocking is derived from the target's stage, not the row's
+    presence), so what the removal cleans up is dead edges, and a successor is
+    pickable whether or not this ran. The successors are read in id order, so the
+    feed rows land in an order a test can pin, and each successor's event carries
+    the merged card's project: a `blocked_by` pair from two projects is refused
+    while the link is written (docs/06-conventions), so every edge pointing here
+    is in this card's project by construction — the graph rule is read, not
+    re-derived per row.
+    """
+
+    merged = await find_card(conn, card_id)
+    removed: list[str] = []
+    for successor in sorted(await linked_from(conn, card_id=card_id, type="blocked_by")):
+        await delete_link(conn, from_card=successor, to_card=card_id, type="blocked_by")
+        await touch(conn, card_id=successor)
+        await publish(
+            conn,
+            module=MODULE,
+            type="card.unlinked",
+            project_id=merged.project_id,
+            card_id=successor,
+            actor_id=actor_id,
+            payload={"type": "blocked_by", "to_card": card_id, "reason": None},
+        )
+        removed.append(successor)
     return removed
 
 

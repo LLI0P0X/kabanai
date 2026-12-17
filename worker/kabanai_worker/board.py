@@ -72,6 +72,14 @@ class BoardClient(Protocol):
     `skills`. Until it lands the wrapper has no production path to call the
     verb through — the tests answer it with a double over rows seeded as test
     scaffolding on the test board (tests/test_wrapper_driver.py).
+
+    The merge executor (KBN-79, `git.GitDuty.execute_merge`) calls no new verb:
+    it is **handed** the contract `{base, branch}` the board granted, reads the
+    card title through `get_card_raw`, and reports through
+    `report_branch_state`. There is no `request_merge` verb here — the
+    production path by which the runner loop comes to hold a grant is owed the
+    way `get_skills` is, and the loop's wiring is a later card (docs/09: the
+    concrete MCP client is the runner loop's concern).
     """
 
     async def get_card_raw(self, card_key: str) -> dict[str, Any]: ...

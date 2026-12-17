@@ -12,13 +12,13 @@ A refusal is rendered here, once: the SDK swallows an unhandled exception into
 letting `Rejected` escape would lose the code, the message and the `legal` set the
 docs name as the contract.
 
-`TOOLS` is the registry the door installs, in the order of the docs/06 table. The one
-declared boundary of that table (`request_merge`) is installed as well, so a client
-discovers the boundary instead of guessing that a missing tool is a bug: 22 tools act
-and 1 answers the named refusal without reading the board. `record_review` left the
-boundary list when M2 built the review service behind it (KBN-73), `create_subtask`
-when M2 built the child mint behind it (KBN-74), and `split_card` when M2 built the
-split behind it (KBN-75).
+`TOOLS` is the registry the door installs, in the order of the docs/06 table.
+`request_merge` left the boundary list when M2 built the merge grant behind it
+(KBN-79), and with it the list is empty: all 23 tools act, and none answers a
+named refusal without reading the board. `record_review` left it when M2 built
+the review service behind it (KBN-73), `create_subtask` when M2 built the child
+mint behind it (KBN-74), and `split_card` when M2 built the split behind it
+(KBN-75).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from collections.abc import Callable
 from mcp.server.auth.middleware.auth_context import get_access_token
 
 from ..core.db import readonly, transaction
-from ..core.errors import NOT_IMPLEMENTED, UNKNOWN_PROJECT, Rejected, refusal, reject
+from ..core.errors import UNKNOWN_PROJECT, Rejected, refusal, reject
 from ..modules.actors.service import authenticate, present
 from ..modules.attempts.service import (
     claim,
@@ -54,6 +54,7 @@ from ..modules.cards.service import create_subtask as mint_subtask
 from ..modules.cards.service import move as move_card
 from ..modules.cards.service import split as split_parent
 from ..modules.cards.service import update as write_fields_through
+from ..modules.gitops.service import grant as grant_of
 from ..modules.gitops.service import ledger as ledger_of
 from ..modules.gitops.service import link as link_branch_of
 from ..modules.gitops.service import report as report_of
@@ -645,22 +646,6 @@ async def get_branch(card_key: str) -> dict[str, object]:
         return refusal(exc)
 
 
-def _boundary(name: str, builds: str) -> dict[str, object]:
-    """The one answer a declared boundary gives: `NOT_IMPLEMENTED`, and nothing else.
-
-    docs/06 keeps the signatures of the boundaries it declares so cards and the
-    02/07 prose can name them, and says a tool that answers `NOT_IMPLEMENTED`
-    writes nothing. A boundary therefore resolves no names and reads no board —
-    checking its arguments here would be a partial rule, and that is exactly
-    what the doc says a boundary is not.
-    """
-
-    return refusal(
-        reject(
-            NOT_IMPLEMENTED,
-            f"{name} is a declared boundary until {builds}; nothing was written",
-        )
-    )
 
 
 async def create_subtask(
@@ -769,17 +754,27 @@ async def record_review(
 
 
 async def request_merge(card_key: str) -> dict[str, object]:
-    """docs/06 `request_merge`: declared, not built until M2.
+    """docs/06 `request_merge`: the merge grant (07-merging).
 
-    `{card_key}` → a merge contract `{base, branch}`. Granting one means checking
-    review-passed and merge order (docs/07); the merge itself is executed and *reported*
-    outside the server either way, so only the grant is missing here.
+    Every rule is `gitops.service.grant`'s — the review-passed event read, the
+    merge-capable gates, the stacked-graph order and the contract `{base, branch}`
+    it hands back — in the caller's read, and the handler holds no check of its
+    own. The grant writes nothing and publishes no event: the merge itself is
+    executed elsewhere (the wrapper at M2, the agent's own terminal at M1) and
+    reported back through `report_branch_state`.
     """
 
-    return _boundary("request_merge", "M2")
+    try:
+        async with readonly() as conn:
+            actor = await _actor_on_card(conn, card_key)
+            return await grant_of(conn, card_ref=card_key, actor_id=actor)
+    except Rejected as exc:
+        return refusal(exc)
 
 
-#: docs/06's table, all 23 rows in the doc's order: 21 act, 2 declare a boundary.
+#: docs/06's table, all 23 rows in the doc's order — every row acts now: the
+#: last declared boundary left the list when M2 built the merge grant behind it
+#: (KBN-79), the way KBN-73/74/75 left theirs.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,

@@ -8,11 +8,13 @@ a named key in `config.py`; nothing here is a literal in a service.
 
 The duty, in the order docs/05 names it: maintain the per-project clone, fetch
 before the attempt, create the attempt worktree from the card branch, inject the
-`prepare-commit-msg` hook, push the branch at attempt end, and report the branch
-state (status + head sha) the push actually produced to the ledger. "A state it
-did not produce is never reported" (docs/07, KBN-76): a failed push raises
-`GitError` before any report, so the ledger keeps the `open` row `link_branch`
-recorded rather than taking a `pushed` it did not earn.
+`prepare-commit-msg` hook, push the branch at attempt end, report the branch
+state (status + head sha) the push actually produced to the ledger, and — since
+KBN-79 — execute the merge when the board grants one (docs/05 duty 1,
+docs/07-merging: `execute_merge`). "A state it did not produce is never
+reported" (docs/07, KBN-76): a failed push or merge raises `GitError` before any
+report, so the ledger keeps the `open` row `link_branch` recorded rather than
+taking a `pushed` it did not earn.
 """
 
 from __future__ import annotations
@@ -241,9 +243,19 @@ class FinishResult:
     stash_pointer: str | None
 
 
+@dataclass(frozen=True)
+class MergeResult:
+    """What `GitDuty.execute_merge` produced: the head the report carries and the
+    merge commit the base now holds."""
+
+    head_sha: str
+    merge_sha: str
+
+
 class GitDuty:
     """The git duty's orchestration: clone → fetch → branch → worktree → hook,
-    then push → report → cleanup. It is the agent host's process; the board is
+    then push → report → cleanup, and — handed the contract the board granted —
+    the merge sequence (KBN-79). It is the agent host's process; the board is
     reached only through the injected `BoardClient` (an MCP client in production,
     an in-process door in the tests). The project name and its git host come from
     the host side (KBN-76 open point 2), never a board read.
@@ -351,3 +363,63 @@ class GitDuty:
         )
         pointer = cleanup_worktree(prepared.clone, prepared.worktree, card_key, attempt_id)
         return FinishResult(head_sha=head_sha, stash_pointer=pointer)
+
+    async def execute_merge(self, card_key: str, contract: dict[str, Any]) -> MergeResult:
+        """The git duty's merge half (docs/05 duty 1: "execute merges when the
+        board grants one"), the sequence docs/07-merging states, verbatim:
+        fetch → merge (no-ff, message "merge: <KEY> <title>") → push the base →
+        delete the branch → report merged + the head sha. **No squash** — the
+        attempt-attributed commits are the audit trail, and the no-ff merge
+        commit is what keeps them visible as one grant's work.
+
+        The contract `{base, branch}` is **handed** to the executor — the card
+        says the wrapper "executes the contract it is handed" — and how the
+        runner loop comes to hold it (a `request_merge` call over the board's
+        door) is the loop's wiring, a later card: `BoardClient` gains no grant
+        verb here, the production path owed the way `get_skills` is (KBN-78 open
+        point 1). The merge runs in the per-project clone on the agent host; the
+        server stays a ledger (docs/07-layout) and hears of the merge only as
+        the report this sends through `report_branch_state` — which is also where
+        the board's own ledger work hangs off (the dead-edge removal, KBN-79).
+
+        A step that fails raises `GitError` **before** the report, so the ledger
+        never takes a `merged` the sequence did not produce (the KBN-76 rule).
+        The base is brought current before the merge lands on it — the clone's
+        copy of the default branch may sit behind the fetch, and a push of a
+        stale base is the rejection the sequence must not produce. "Delete
+        branch" covers the branch in the clone and on the origin: docs/07's
+        branch policy puts deletion right after the merge push, and a remote
+        branch left standing is the branch *age* the policy exists to control.
+        """
+
+        base = str(contract["base"])
+        branch = str(contract["branch"])
+        clone = ensure_clone(self.project, self._git_host(), self._cache_dir())
+        fetch(clone)
+        card = unwrap(await self.board.get_card_raw(card_key))
+        title = str(card.get("title_en", ""))
+        # The head the branch pointed at when the merge was performed — the sha
+        # the report carries: the row is the branch's row, its head_sha has been
+        # the branch's head through open → pushed, and merged completes that
+        # fact. The merge commit is the base's head, not the branch's.
+        head = _run(["git", "rev-parse", f"origin/{branch}"], cwd=clone).strip()
+        _run(["git", "checkout", base], cwd=clone)
+        _run(["git", "merge", "--ff-only", f"origin/{base}"], cwd=clone)
+        _run(
+            [
+                "git",
+                "merge",
+                "--no-ff",
+                f"origin/{branch}",
+                "-m",
+                f"merge: {card_key} {title}",
+            ],
+            cwd=clone,
+        )
+        merge_sha = _run(["git", "rev-parse", "HEAD"], cwd=clone).strip()
+        _run(["git", "push", "origin", base], cwd=clone)
+        if _ref_exists(clone, branch):
+            _run(["git", "branch", "-d", branch], cwd=clone)
+        _run(["git", "push", "origin", "--delete", branch], cwd=clone)
+        unwrap(await self.board.report_branch_state(card_key, branch, "merged", head))
+        return MergeResult(head_sha=head, merge_sha=merge_sha)
