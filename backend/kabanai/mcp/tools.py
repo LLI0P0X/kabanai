@@ -646,8 +646,6 @@ async def get_branch(card_key: str) -> dict[str, object]:
         return refusal(exc)
 
 
-
-
 async def create_subtask(
     parent_key: str,
     title_en: str,

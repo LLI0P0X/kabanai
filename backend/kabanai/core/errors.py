@@ -25,8 +25,11 @@ class RejectionCode(StrEnum):
     `CONFLICT`. `BUSY` comes from the same list, from the paragraph that says a
     refusal of the *store* gets a named code too — `core.db` raises it when the
     driver will not hand over its write lock in `database.busy_timeout_ms`, and
-    it is the one code no service raises itself. `NOT_IMPLEMENTED` comes from the
-    tool table's declared-boundary rows, which name it as their answer.
+    it is the one code no service raises itself. `NOT_IMPLEMENTED` came from the
+    tool table's declared-boundary rows, which named it as their answer; that
+    list emptied when M2 built the last grant behind it (KBN-79), and the code
+    stays, as docs/06's Conventions state, for the boundaries a later milestone
+    may declare.
     `MALFORMED_ARGUMENT` is the code the Conventions list gained on 2026-10-31
     (KBN-29): that list named nothing for an argument that does not fit the
     grammar the argument itself is declared with, so the hole was filled in
