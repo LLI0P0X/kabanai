@@ -201,10 +201,12 @@ def cleanup_worktree(clone: Path, worktree: Path, card_key: str, attempt_id: str
 
     If the worktree holds uncommitted work, `git stash` it — keeping the work —
     and hand back a pointer to the stash (its commit sha); the worktree is kept.
-    If it holds none, the worktree is removed. The pointer reaches the attempt's
-    `pointers.stash` through the guaranteed-close card (KBN-77/78), which writes
-    pointers when it closes the attempt: duty 1 produces the fact, the close
-    carries it to the board.
+    If it holds none, the worktree is removed. The pointer's carrier is owed:
+    docs/07's execution layout puts it into the debrief's `pointers.stash`, but
+    the runner loop (KBN-80) orders the close — the debrief's filing — before
+    this cleanup runs (close.py's own contract), so under that order the
+    pointer has no filing to ride; carrying it is recorded as an open question
+    in KBN-80, not invented here.
     """
 
     status = _run(["git", "status", "--porcelain"], cwd=worktree)
@@ -375,9 +377,10 @@ class GitDuty:
         The contract `{base, branch}` is **handed** to the executor — the card
         says the wrapper "executes the contract it is handed" — and how the
         runner loop comes to hold it (a `request_merge` call over the board's
-        door) is the loop's wiring, a later card: `BoardClient` gains no grant
-        verb here, the production path owed the way `get_skills` is (KBN-78 open
-        point 1). The merge runs in the per-project clone on the agent host; the
+        door) is recorded by the loop (KBN-80, `loop.py`) as outside the cycle
+        — owed, not built (KBN-80 picture 7): `BoardClient` still gains no
+        grant verb, the production path owed the way `get_skills` is (KBN-78
+        open point 1). The merge runs in the per-project clone on the agent host; the
         server stays a ledger (docs/07-layout) and hears of the merge only as
         the report this sends through `report_branch_state` — which is also where
         the board's own ledger work hangs off (the dead-edge removal, KBN-79).

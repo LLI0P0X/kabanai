@@ -76,11 +76,22 @@ class DriverSettings(BaseModel):
     `claude_bin` is the reference driver's executable — the demo ran bare
     `claude` off PATH; the host may name another, and the tests point it at a
     stand-in CLI script (KBN-78 open point 6's proof shape).
+
+    `allowed_tools` and `permission_mode` are the permission profile docs/05's
+    driver inputs name (KBN-80 picture 5): the loop builds the driver's
+    `PermissionProfile` from them. The defaults are the shapes the docs and
+    the walked precedent carry — `allowed_tools` the list docs/05's per-runner
+    TOML example names, `permission_mode` the demo's walked `acceptEdits`
+    (`demo/session.sh`, the only walked precedent; the docs name no mode) —
+    and the host may declare another (KBN-76 open-point-2's reading: the host
+    declares its own copy).
     """
 
     model_config = CLOSED
     name: str = "claude-code"
     claude_bin: str = "claude"
+    allowed_tools: list[str] = ["Bash", "Read", "Edit", "Write", "mcp__kabanai__*"]
+    permission_mode: str = "acceptEdits"
 
 
 class BoardSettings(BaseModel):
@@ -123,13 +134,28 @@ class WorkerSettings(BaseModel):
     the selected driver and its executable — each a host-declared mirror of
     what the wrapper needs and the board does not answer (KBN-76 open
     point 2's reading, recorded again by KBN-78 open points 3 and 8).
+
+    `project` (KBN-80 picture 5) names the project the daemon serves:
+    `GitDuty` takes it in its constructor and the loop polls `next_task` for
+    it. Empty means the host declared nothing, and the loop refuses loudly —
+    a pick that named no project would guess which queue to read (docs/06
+    `next_task`'s M1 amendment), and no default stands in for one
+    (CLAUDE.md: never defaulting a missing project). One project per daemon:
+    a second project is a second config.
+
+    `idle_backoff_s` mirrors the board's `worker.idle_backoff_s` (docs/09
+    Worker-side constants: wrapper-owned, default 300) under the KBN-76
+    open-point-2 reading — the host declares its own copy, and the loop backs
+    off on `NO_TASK` by it (KBN-80 picture 5).
     """
 
     model_config = CLOSED
     git: GitSettings = GitSettings()
     board: BoardSettings = BoardSettings()
     driver: DriverSettings = DriverSettings()
+    project: str = ""
     heartbeat_min: int = 10
+    idle_backoff_s: int = 300
     runs_dir: str = "~/.kabanai/runs"
 
 

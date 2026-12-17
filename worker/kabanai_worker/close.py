@@ -40,9 +40,9 @@ point 5), so the parsed usage renders into the summary text and the attempt's
 the wrapper writes through the board's verbs and the verbs are what they carry.
 
 The changed-files computation (open point 6) runs **before** cleanup: the
-runner loop (owed and unscheduled; KBN-78 open point 2 records it) orders the
-close before KBN-76's cleanup removes or stashes the worktree, so this function
-contracts the worktree as it stands, the branch and the base it was cut from.
+runner loop (`loop.py`, KBN-80) orders the close before KBN-76's cleanup
+removes or stashes the worktree, so this function contracts the worktree as it
+stands, the branch and the base it was cut from.
 Two git reads, in this order: the committed
 changes (`git diff --name-only <base>...HEAD` — the branch's own changes since
 the merge base, so a base that moved on adds no noise) and the uncommitted ones
