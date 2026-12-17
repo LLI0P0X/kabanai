@@ -53,6 +53,26 @@ The readings this module records (KBN-80's pictures, one narrow each):
   production path by which the loop comes to hold a grant is owed — recorded
   here as owed, not built (KBN-79's board.py note, KBN-78 open point 1).
 
+* **Duty 4's guarantee is anchored to the session's answer (KBN-80 round 2's
+  reading, built).** docs/05 duty 4: "on any exit, if no debrief was posted,
+  the wrapper posts one itself … A session must never end without an attempt
+  closure." Where the session has answered, the cycle keeps that promise on
+  any tail exit: push + report run inside a `try` whose `finally` files the
+  guaranteed close with the result in hand — the close runs while the
+  worktree still stands (the cycle's cleanup follows), and the tail fact
+  propagates after it, chained under any refusal the close itself meets
+  (`close.py` forbids a wrapper-side retry). The boundary, one narrow: a
+  failure BEFORE the session answers — prepare, the sync, the prompt read,
+  the driver's own failure — files nothing: the debrief's content is the
+  session's exit code, its changed files and its parsed usage, and none of
+  those facts exist yet. The attempt stays `leased` and the closure path is
+  the board's own backstop — housekeeping expires the lease and applies the
+  timeout routing (docs/05). The refused-renewal corner lands in the same
+  backstop: the task ends with the board's refusal (`_session`'s promise,
+  pinned by tests/test_wrapper_loop.py — a dead lease is `STALE_LEASE`, not
+  a renewal, docs/06 `heartbeat`), and docs/06's own words cover the attempt:
+  the row is still `leased` until the sweep flips it.
+
 * **What the cycle does not carry.** The emitted MCP config's cleanup with the
   attempt stays owed (KBN-78 open point 2); the session stream has no v1
   consumer (open point 5); the budgets input is carried, not enforced (open
@@ -161,7 +181,11 @@ async def _work_card(
     the host's directory does not strand, and uncommitted work is stashed,
     never dropped. A failure anywhere in the work phase surfaces (the task
     ends with it); the cleanup still runs, because the attempt has ended and
-    the worktree is the wrapper's to own (docs/05 duty 1).
+    the worktree is the wrapper's to own (docs/05 duty 1). Duty 4's guarantee
+    is anchored to the session's answer (the module docstring's reading):
+    where the session answered, the tail `finally` closes the attempt
+    whatever the tail did; where it did not, no result exists to file and the
+    lease-expiry backstop is the board's.
     """
 
     prepared = await duty.prepare(card_key, attempt_id)
@@ -181,26 +205,37 @@ async def _work_card(
                 permission_mode=settings.driver.permission_mode,
             ),
         )
-        result = await _session(driver, request, board, attempt_id, settings, sleeper)
+        result = to_session_result(
+            await _session(driver, request, board, attempt_id, settings, sleeper)
+        )
         # docs/09's tail: push + report, then the guaranteed close. The push
         # produces the head; the report carries the state the push actually
         # produced (KBN-76's rule — a failed push raises before the report).
-        head_sha = push_branch(prepared.worktree, prepared.branch)
-        unwrap(
-            await board.report_branch_state(card_key, prepared.branch, "pushed", head_sha)
-        )
-        # Duties 4 and 5: the close before the cleanup, so the changed-files
-        # read contracts the worktree as the session left it (close.py).
-        await guaranteed_close(
-            board,
-            settings,
-            card_key=card_key,
-            attempt_id=attempt_id,
-            worktree=prepared.worktree,
-            branch=prepared.branch,
-            base=prepared.base,
-            result=to_session_result(result),
-        )
+        try:
+            head_sha = push_branch(prepared.worktree, prepared.branch)
+            unwrap(
+                await board.report_branch_state(
+                    card_key, prepared.branch, "pushed", head_sha
+                )
+            )
+        finally:
+            # Duties 4 and 5 — and duty 4's guarantee on the tail-failure
+            # path (KBN-80 round 2's recorded reading): the session has
+            # answered, so the attempt closes with the result in hand whatever
+            # the tail did. The close runs while the worktree still stands (the
+            # cycle's cleanup follows in the outer finally), and the tail fact
+            # propagates after it — chained under any refusal the close itself
+            # meets, because close.py forbids a wrapper-side retry.
+            await guaranteed_close(
+                board,
+                settings,
+                card_key=card_key,
+                attempt_id=attempt_id,
+                worktree=prepared.worktree,
+                branch=prepared.branch,
+                base=prepared.base,
+                result=result,
+            )
     finally:
         cleanup_worktree(prepared.clone, prepared.worktree, card_key, attempt_id)
 

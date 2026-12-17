@@ -46,10 +46,11 @@ from typing import Any
 import pytest
 from kabanai_worker.board import NO_TASK, BoardRefusal, unwrap_pick
 from kabanai_worker.config import BoardSettings, DriverSettings, GitSettings, WorkerSettings
-from kabanai_worker.driver import DriverResult, PermissionProfile, SpawnRequest
+from kabanai_worker.driver import DriverError, DriverResult, PermissionProfile, SpawnRequest
+from kabanai_worker.git import GitError
 from kabanai_worker.heartbeat import heartbeat_interval_s
 from kabanai_worker.loop import LoopError, Sleeper, run_loop
-from test_wrapper_git import PROJECT, DoorBoard, _git, _make_origin
+from test_wrapper_git import PROJECT, DoorBoard, _git, _make_origin, _reject_pushes
 
 KEY = "KBN-80"
 #: A synthetic attempt id; its first six characters name the worktree directory
@@ -82,6 +83,17 @@ NO_TASK_BODY: dict[str, Any] = {
         "details": {"project": PROJECT, "level": 2},
     }
 }
+#: The refusal body the door renders for a renewal of a dead lease (docs/06
+#: `heartbeat`: "A dead lease is `STALE_LEASE`, not a renewal") — the
+#: expired-lease leg's shape, measured on the tree: the message names the
+#: attempt and the stamp the lease died at, and `details` carries the stamp.
+STALE_LEASE_BODY: dict[str, Any] = {
+    "error": {
+        "code": "STALE_LEASE",
+        "message": f"the lease on attempt {ATTEMPT_ID} died at 2026-12-17T12:00:00+00:00",
+        "details": {"lease_expires_at": "2026-12-17T12:00:00+00:00"},
+    }
+}
 
 #: The drive's deadlock guard — a test-harness deadline, not an operational
 #: constant: the loop is driven until the debrief lands, and a loop that never
@@ -106,9 +118,21 @@ class FakeBoard:
     to stop the loop the production way (cancellation, picture 8).
     """
 
-    def __init__(self, timeline: list[Any], bodies: list[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        timeline: list[Any],
+        bodies: list[dict[str, Any]],
+        heartbeat_body: dict[str, Any] | None = None,
+        heartbeat_hook: Callable[[], None] | None = None,
+    ) -> None:
         self._timeline = timeline
         self._bodies = list(bodies)
+        #: When set, every renewal answers this body instead of the success
+        #: one (the refused-renewal leg's board shape).
+        self._heartbeat_body = heartbeat_body
+        #: Called on every renewal before the body answers — the hook that
+        #: lets a blocked session know the renewal has been attempted.
+        self._heartbeat_hook = heartbeat_hook
         self.closed = asyncio.Event()
 
     async def next_task(
@@ -172,6 +196,10 @@ class FakeBoard:
         self, attempt_id: str | None = None, project: str | None = None
     ) -> dict[str, Any]:
         self._timeline.append(("heartbeat", attempt_id))
+        if self._heartbeat_hook is not None:
+            self._heartbeat_hook()
+        if self._heartbeat_body is not None:
+            return dict(self._heartbeat_body)
         return {
             "attempt": attempt_id,
             "heartbeat_at": "2026-12-17T12:50:00+00:00",
@@ -215,6 +243,20 @@ class PacedDriver:
         self._timeline.append(("spawn", request.workdir))
         self._release.wait()
         return DriverResult(exit_code=0, transcript='{"type":"result"}\n')
+
+
+class RefusingDriver:
+    """The stand-in whose spawn fails: the driver could not answer the
+    contract, so the session never answers — the boundary corner (KBN-80
+    round 2's reading): no result exists to file, and no close runs.
+    """
+
+    def __init__(self, timeline: list[Any]) -> None:
+        self._timeline = timeline
+
+    def spawn(self, request: SpawnRequest) -> DriverResult:
+        self._timeline.append(("spawn", request.workdir))
+        raise DriverError("the CLI did not answer the result JSON")
 
 
 @dataclass
@@ -278,6 +320,8 @@ def _world(
     sleeps: list[float] | None = None,
     driver: Any | None = None,
     sleeper: Sleeper | None = None,
+    heartbeat_body: dict[str, Any] | None = None,
+    heartbeat_hook: Callable[[], None] | None = None,
     project: str = PROJECT,
     heartbeat_min: int = 10,
     idle_backoff_s: int = 300,
@@ -306,7 +350,7 @@ def _world(
     )
     shared_timeline: list[Any] = [] if timeline is None else timeline
     shared_sleeps: list[float] = [] if sleeps is None else sleeps
-    board = FakeBoard(shared_timeline, bodies)
+    board = FakeBoard(shared_timeline, bodies, heartbeat_body, heartbeat_hook)
     standin = driver if driver is not None else StandInDriver(shared_timeline)
     paced = sleeper if sleeper is not None else _recording_sleeper(shared_timeline, shared_sleeps)
     return World(
@@ -599,3 +643,156 @@ def test_a_loop_that_names_no_project_is_refused(tmp_path: Path) -> None:
     assert refusal is not None, "a config naming no project was not refused"
     assert "WorkerSettings.project" in str(refusal), refusal
     assert world.timeline == [], "the loop polled before refusing"
+
+
+# --------------------------------------------------------------------------
+# KBN-80 review round 2: duty 4's guarantee, the refused renewal, the boundary
+# --------------------------------------------------------------------------
+
+
+def test_the_tail_failure_still_closes_the_attempt(tmp_path: Path) -> None:
+    """Duty 4's guarantee on the tail-failure path (KBN-80 round 2's reading,
+    built): the session answered and the origin declines the push — the task
+    ends with the `GitError` (the fact propagates after the close), and the
+    fallback debrief was posted anyway. The debrief on the timeline is also
+    the proof the worktree still stood when the close ran: a close whose
+    `changed_files` read found the worktree gone would have raised before
+    filing. No branch state was reported the push did not produce (KBN-76's
+    rule), and the cleanup followed the close (docs/07).
+    """
+
+    world = _world(tmp_path, bodies=[PICK_BODY])
+    _reject_pushes(world.origin)
+
+    async def drive() -> GitError | None:
+        task = asyncio.create_task(
+            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+        )
+        try:
+            await asyncio.wait_for(task, timeout=_DEADLINE_S)
+        except GitError as exc:
+            return exc
+        return None
+
+    error = asyncio.run(drive())
+    assert error is not None, (
+        "the tail fact did not propagate — the loop swallowed the refused push"
+    )
+    verbs = [entry[0] for entry in world.timeline]
+    # A state it did not produce is never reported (KBN-76): the push failed.
+    assert "report_branch_state" not in verbs, verbs
+    # Duty 4 fulfilled on the tail failure: the fallback debrief was posted,
+    # after the session answered, class `other` (the session exited clean).
+    assert verbs.count("post_debrief") == 1, verbs
+    assert verbs.index("post_debrief") > verbs.index("spawn"), verbs
+    assert world.timeline[verbs.index("post_debrief")] == (
+        "post_debrief",
+        ATTEMPT_ID,
+        "other",
+    ), world.timeline
+    # The cleanup followed the close: the clean worktree is removed (docs/07).
+    assert not world.worktree.exists(), "the worktree was left behind"
+
+
+def test_a_refused_renewal_ends_the_task_with_itself(tmp_path: Path) -> None:
+    """The leg `_session`'s docstring promises: a renewal the board refuses —
+    the door's `STALE_LEASE` body for a dead lease (docs/06 `heartbeat`: "A
+    dead lease is `STALE_LEASE`, not a renewal") — surfaces as `BoardRefusal`
+    and ends the task with it, never a silent renewal. The session is released
+    only once the renewal has been attempted (the board's hook), so the
+    refused renewal is the fact under test and not a race against the
+    session's end. The drive settles on whichever of {the task, the debrief
+    event} completes first: in the promised world the task ends with the
+    refusal and the cycle never reaches a close; a swallowed refusal would
+    let the cycle run past it and the debrief would land — the test fails
+    fast on the swallow (the owner's mutation showed the suite must catch
+    it), not at the deadline.
+    """
+
+    renewed = threading.Event()
+    timeline: list[Any] = []
+    world = _world(
+        tmp_path / "stale",
+        bodies=[PICK_BODY],
+        timeline=timeline,
+        driver=PacedDriver(timeline, renewed),
+        heartbeat_body=STALE_LEASE_BODY,
+        heartbeat_hook=renewed.set,
+    )
+
+    async def drive() -> BoardRefusal:
+        task = asyncio.create_task(
+            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+        )
+        closed = asyncio.ensure_future(world.board.closed.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {task, closed},
+                timeout=_DEADLINE_S,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if closed in done:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+                raise AssertionError(
+                    "the refused renewal was swallowed: the cycle ran past it "
+                    "and the debrief landed"
+                )
+            assert task in done, "the loop neither ended the task nor reached a close in time"
+            try:
+                ended = await task
+            except BoardRefusal as exc:
+                return exc
+            raise AssertionError(f"the task ended without the refused renewal: {ended!r}")
+        finally:
+            closed.cancel()
+
+    refusal = asyncio.run(drive())
+    assert refusal.code == "STALE_LEASE", refusal
+    assert refusal.details == {"lease_expires_at": "2026-12-17T12:00:00+00:00"}, refusal.details
+    # The renewal was attempted: the board was asked, and its refusal is the
+    # fact the task ended with.
+    assert ("heartbeat", ATTEMPT_ID) in world.timeline, world.timeline
+    # The cycle's cleanup ran on the way out (the session's worktree, clean,
+    # is removed).
+    assert not world.worktree.exists(), "the worktree was left behind"
+
+
+def test_a_failure_before_the_session_answers_files_no_close(tmp_path: Path) -> None:
+    """The boundary corner (KBN-80 round 2's reading, named one narrow): the
+    driver's own failure — the session never answered — files nothing. The
+    debrief's content is the session's exit code, its changed files and its
+    parsed usage, and none of those facts exist yet; the task ends with the
+    driver's failure, no close ran, and the attempt is left to the board's
+    own backstop (docs/05: housekeeping expires the lease, applies the
+    timeout routing). The cleanup still ran: the worktree is the wrapper's
+    to own (docs/05 duty 1).
+    """
+
+    timeline: list[Any] = []
+    world = _world(
+        tmp_path / "boundary",
+        bodies=[PICK_BODY],
+        timeline=timeline,
+        driver=RefusingDriver(timeline),
+    )
+
+    async def drive() -> DriverError | None:
+        task = asyncio.create_task(
+            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+        )
+        try:
+            await asyncio.wait_for(task, timeout=_DEADLINE_S)
+        except DriverError as exc:
+            return exc
+        return None
+
+    error = asyncio.run(drive())
+    assert error is not None, "the driver's failure did not propagate"
+    verbs = [entry[0] for entry in timeline]
+    assert "spawn" in verbs, verbs  # the spawn was attempted
+    # The boundary: the session never answered, so no close ran.
+    assert "report_branch_state" not in verbs, verbs
+    assert "post_debrief" not in verbs, verbs
+    assert not world.worktree.exists(), "the worktree was left behind"
