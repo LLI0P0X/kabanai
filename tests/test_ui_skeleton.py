@@ -85,6 +85,14 @@ def test_the_served_page_carries_the_app(fixture_dist) -> None:
         assert asset.status_code == 200
         assert asset.text == APP_JS
 
+        # The gate claims the page for HEAD as well as GET — the docstring and
+        # docs/09 both name the two methods — so a HEAD probe is told the truth
+        # rather than handed the parent's not-found.
+        head = client.head("/")
+        assert head.status_code == 200, (
+            f"HEAD / stopped answering the page: {head.status_code} {head.text[:120]!r}"
+        )
+
 
 def test_a_path_no_asset_owns_keeps_the_parents_answer(fixture_dist, tmp_path) -> None:
     """The skeleton builds no history fallback (recorded reading, KBN-81): the
@@ -98,6 +106,16 @@ def test_a_path_no_asset_owns_keeps_the_parents_answer(fixture_dist, tmp_path) -
         missing = client.get("/nope")
         assert missing.status_code == 404
         assert missing.text != SHELL
+
+        # A directory of the build is not an asset — "a real file under
+        # `serving.static_dir`", the gate's `S_ISREG` half — so a directory path
+        # is no asset's and the parent's not-found answers: not a listing, not
+        # a 500.
+        directory = client.get("/assets")
+        assert directory.status_code == 404, (
+            f"GET on a directory of the build answered {directory.status_code}, "
+            f"not the parent's 404: {directory.text[:120]!r}"
+        )
 
         for attempt in ("/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt"):
             escaped = client.get(attempt)
@@ -132,6 +150,16 @@ def test_the_mount_leaves_the_parents_refusals_alone(fixture_dist, board) -> Non
             f"mount in the queue: {missing_slash.status_code} {missing_slash.text[:120]!r}"
         )
         assert missing_slash.headers.get("location", "").endswith("/projects")
+
+        # The method gate is what keeps a write method from reaching StaticFiles'
+        # own 405 (allow "GET, HEAD"): a POST to a path the build owns belongs to
+        # no route of the app, so the parent's not-found is the answer.
+        write_to_owned = client.post("/assets/app.js")
+        assert write_to_owned.status_code == 404, (
+            "a POST to a path the build owns stopped being the parent's 404: "
+            f"{write_to_owned.status_code} "
+            f"allow={write_to_owned.headers.get('allow')!r} {write_to_owned.text[:120]!r}"
+        )
 
         door = client.get("/mcp")
         assert door.status_code != 200 and 'id="root"' not in door.text, (
