@@ -60,6 +60,48 @@ class GitSettings(BaseModel):
     git_hosts: dict[str, str] = {}
 
 
+class DriverSettings(BaseModel):
+    """The session-driver duty's host-side constants (docs/05 duty 3, KBN-78).
+
+    `name` is the driver selection docs/05 names — the per-runner TOML
+    `driver` key, snapshotted into `agents.driver` by the control plane (out
+    of KBN-78's scope, and no read answers the driver today: `whoami` does
+    not present it). The wrapper reads the selection from here under the
+    KBN-76 open-point-2 reading — the host declares its own copy, because the
+    wrapper never opens the board DB and no board read carries the driver
+    (KBN-78 open point 3). v1 ships the `claude-code` path only;
+    `custom:<path>` is deferred (docs/05) and `driver.select_driver` refuses
+    it loudly rather than guessing.
+
+    `claude_bin` is the reference driver's executable — the demo ran bare
+    `claude` off PATH; the host may name another, and the tests point it at a
+    stand-in CLI script (KBN-78 open point 6's proof shape).
+    """
+
+    model_config = CLOSED
+    name: str = "claude-code"
+    claude_bin: str = "claude"
+
+
+class BoardSettings(BaseModel):
+    """The board door the spawned session points at (docs/05 duty 3, KBN-78).
+
+    `mcp_url` is the board's MCP door URL — the server's `serving.origin`
+    plus `serving.mcp_path`, mirrored host-side under the KBN-76 open-point-2
+    reading (the wrapper never reads the server's config, and the board stores
+    no serving field for it to read). `token` is the runner's scoped bearer:
+    the demo's walked shape carries it in the emitted `.mcp.json` header at
+    mode 600, and docs/05 duty 3 puts it in the session env too (KBN-78 open
+    point 8). Both default empty and the driver refuses a spawn that names
+    neither — a config pointing nowhere is the silent fallback the contract
+    forbids, so the refusal is the host's to fix, not the driver's to guess.
+    """
+
+    model_config = CLOSED
+    mcp_url: str = ""
+    token: str = ""
+
+
 class WorkerSettings(BaseModel):
     """The wrapper's host-side settings surface (docs/09 Worker-side constants).
 
@@ -75,10 +117,18 @@ class WorkerSettings(BaseModel):
     docs/05 duty 5 names: transcripts land at
     `<runs_dir>/<date>/<card>-<attempt>.jsonl` on the agent host's local disk,
     never inside the board DB (docs/09).
+
+    `board` and `driver` (KBN-78) are the session-spawn duty's host-side
+    groups: the door the session's MCP config points at, the scoped bearer,
+    the selected driver and its executable — each a host-declared mirror of
+    what the wrapper needs and the board does not answer (KBN-76 open
+    point 2's reading, recorded again by KBN-78 open points 3 and 8).
     """
 
     model_config = CLOSED
     git: GitSettings = GitSettings()
+    board: BoardSettings = BoardSettings()
+    driver: DriverSettings = DriverSettings()
     heartbeat_min: int = 10
     runs_dir: str = "~/.kabanai/runs"
 

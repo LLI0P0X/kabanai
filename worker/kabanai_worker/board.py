@@ -3,10 +3,11 @@
 The wrapper writes to the board only through the board's own verbs — it is an
 MCP client, never a writer into server tables (docs/09 one-write-path, CLAUDE.md).
 This protocol names the verbs the duties call — the git duty's since KBN-76, the
-close and heartbeat duties' since KBN-77; the concrete MCP client over the
-board's HTTP door is the runner loop's concern (a later card), and the tests
-inject an in-process implementation that drives the board through its own MCP door
-(tests/test_wrapper_git.py, tests/test_wrapper_close.py).
+close and heartbeat duties' since KBN-77, the skills duty's since KBN-78; the
+concrete MCP client over the board's HTTP door is the runner loop's concern (a
+later card), and the tests inject an in-process implementation that drives the
+board through its own MCP door (tests/test_wrapper_git.py,
+tests/test_wrapper_close.py, tests/test_wrapper_driver.py).
 
 Refusals are part of the contract (CLAUDE.md): when the board refuses a call it
 answers a body carrying a named `code` and `details`. `unwrap` turns that body into
@@ -59,9 +60,18 @@ def unwrap(response: dict[str, Any]) -> dict[str, Any]:
 class BoardClient(Protocol):
     """The board verbs the wrapper's duties call (docs/06 `get_card_raw`,
     `link_branch`, `report_branch_state` for the git duty; `get_attempts`,
-    `post_debrief` and `heartbeat` for the close and heartbeat duties, KBN-77).
-    Each answers the tool's body; `unwrap` turns a refusal into a `BoardRefusal`.
-    The wrapper never writes a server table directly.
+    `post_debrief` and `heartbeat` for the close and heartbeat duties, KBN-77;
+    `get_skills` for the skills duty, KBN-78). Each answers the tool's body;
+    `unwrap` turns a refusal into a `BoardRefusal`. The wrapper never writes a
+    server table directly.
+
+    `get_skills` is the one verb whose production implementation is **owed**
+    (KBN-78 open point 1): docs/06's tool table names no skill verb today, and
+    the server-side read lands with the skills library (docs/10 M4: "Skills
+    library + runner sync"), which also claims the `skill.added` event's owner
+    `skills`. Until it lands the wrapper has no production path to call the
+    verb through — the tests answer it with a double over rows seeded as test
+    scaffolding on the test board (tests/test_wrapper_driver.py).
     """
 
     async def get_card_raw(self, card_key: str) -> dict[str, Any]: ...
@@ -86,3 +96,5 @@ class BoardClient(Protocol):
     async def heartbeat(
         self, attempt_id: str | None = None, project: str | None = None
     ) -> dict[str, Any]: ...
+
+    async def get_skills(self, project: str) -> dict[str, Any]: ...
