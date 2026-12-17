@@ -144,6 +144,12 @@ serves everything else; nothing about the board's behavior silently changes
 behind it, so a validation rule would buy a louder typo for the price of refusing
 to start. The `.mcp.json` a client carries names the same URL, so both sides of
 the mistake are in one operator's hands (06-mcp-api);
+`serving.static_dir` (`frontend/dist`) — the directory the composition root
+serves the built frontend from at `/` (Stack above), read once when the app is
+built for the same structural reason; relative to the process's working
+directory, like `kabanai.toml` itself, and a directory that does not exist owns
+nothing and serves nothing — the parent's own answers stand — which is the state
+of a checkout before the first `npm --prefix frontend run build`;
 `database.busy_timeout_ms` (5000) — how long the driver waits for the store's
 write lock before the service stops waiting. It is a setting because the wait is
 an operational choice, not a driver default nobody named: one writer at a time is
@@ -274,7 +280,17 @@ it, the project read cuts it, and both closed models still refuse an unknown key
   Router then keeps walking its own routes and keeps its own behaviour: partial
   match means `405`, `redirect_slashes` means `307`, and its not-found is the single
   answer the parent gives, which is also the seam the M3 static mount replaces
-  (Stack above). Being a route is also what keeps the door's session manager
+  (Stack above). The M3 static mount lands at that seam as a route of the same
+  shape: it claims a `GET`/`HEAD` only when the path is the built page (`/`, when
+  the build carries an `index.html`) or a real file under `serving.static_dir` —
+  the ownership ask goes to `StaticFiles.lookup_path` itself, so the safe join is
+  the framework's rule and not a second one able to drift from it — and reports no
+  match for anything else, leaving the parent's `405`, `307` and not-found exactly
+  as they are. The M3 board page is one screen with no deep links, so the
+  skeleton builds no history fallback: a path no asset owns keeps the parent's
+  `404`, and a missing asset stays a true `404` rather than an `index.html`
+  wearing its content type. A page that needs deep links owes its own fallback
+  reading when it is built. Being a route is also what keeps the door's session manager
   entered **exactly once**: a Router answers a `lifespan` scope through its own
   `lifespan` callable and never hands one to a route, and Starlette does not run a
   mounted sub-app's lifespan (*verified), so the parent's lifespan is the only

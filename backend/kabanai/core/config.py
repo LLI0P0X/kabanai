@@ -158,16 +158,25 @@ class Worker(BaseModel):
 
 
 class Serving(BaseModel):
-    """Where the two doors answer (docs/06 `POST /mcp`, docs/09 server-scoped keys).
+    """Where the doors answer and where the served page is read from
+    (docs/06 `POST /mcp`, docs/09 server-scoped keys).
 
     `origin` is the audience the bearer is presented to: the MCP stack needs an
     issuer and a resource URL to be configured at all, so the pair is a named key
-    rather than a URL literal in the composition root.
+    rather than a URL literal in the composition root. `static_dir` is the built
+    frontend the composition root serves at `/` (docs/09 Stack: "built to static
+    assets and mounted by the backend at `/`") — relative to the process's working
+    directory, like `kabanai.toml` itself, and read once when the app is built,
+    because a served directory is structural, not a per-request value. A directory
+    that does not exist owns nothing and serves nothing — the parent's not-found
+    stands — which is the state of a checkout before the first
+    `npm --prefix frontend run build`.
     """
 
     model_config = CLOSED
     mcp_path: str = "/mcp"
     origin: str = "http://board.local"
+    static_dir: str = "frontend/dist"
 
 
 class DocDrift(BaseModel):

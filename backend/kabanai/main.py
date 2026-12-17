@@ -5,7 +5,8 @@ by them and rendered once. What belongs to the composition root is the wiring th
 design names: the five module REST routers, the event feed and its SSE form (docs/09:
 "the event row doubles as the SSE outbox"), the one refusal shape every transport
 shares, the lease housekeeping task (docs/09: an asyncio task on `housekeeping.tick_s`,
-no external cron), and the road from this app's router to the MCP door.
+no external cron), and the two roads appended to this app's route queue: the MCP door
+and the built frontend.
 
 The app is a **factory**, not a module-level object, because docs/09 says one MCP
 door per server instance and the SDK's session-manager `run()` is one-shot per door:
@@ -14,13 +15,17 @@ builds an app and its door together and returns both; the module-level `app` is 
 instance per import, which is what uvicorn (`kabanai.main:app`) wants, and a test that
 needs its own server calls `create_app()` again.
 
-The static frontend mount is M3 and is not built at M0/M1.
+The static frontend mount is M3 (docs/09 Stack: "built to static assets and mounted by
+the backend at `/`"): `_StaticRoute` below serves the files `serving.static_dir` holds,
+appended to the route queue after the door. A checkout whose frontend is not built owns
+nothing there, and the parent's own answers stand.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import stat
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
@@ -31,6 +36,7 @@ from sse_starlette import EventSourceResponse, ServerSentEvent
 from starlette._utils import get_route_path
 from starlette.datastructures import URLPath
 from starlette.routing import BaseRoute, Match, NoMatchFound
+from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .core.config import resolve_system_settings
@@ -246,6 +252,86 @@ class _DoorRoute(BaseRoute):
         await self.door_app(scope, receive, send)
 
 
+class _StaticRoute(BaseRoute):
+    """The parent's answer for the built frontend: the files `serving.static_dir` holds.
+
+    docs/09 Stack names the shape — the frontend is "built to static assets and
+    mounted by the backend at `/`" — and the door-route comment above names the
+    queue this lands in: appended **after** `_DoorRoute`, so every route the app
+    declares answers before any asset does.
+
+    Two rules keep the parent's own behaviour intact, and both are the door
+    route's rules read off the filesystem:
+
+    * it is a **route**, not a catch-all `Mount`. A `Mount` at `/` answers
+      `Match.FULL` for every path before the Router consults its remembered
+      partial match, so the parent's own refusals get reshaped: a `POST` to a
+      `GET`-only route stops being a `405` about the route it really has, and a
+      missing trailing slash stops being the `307` (docs/09 records both halves,
+      *verified on these versions* — the same two the door route exists to avoid).
+      This route claims only what the build actually holds: `Match.FULL` on a
+      `GET`/`HEAD` whose path is the page (`/`, when the build carries an
+      `index.html`) or a real file under `static_dir`, `Match.NONE` on everything
+      else. The Router then keeps walking, keeps its partial match and its
+      `redirect_slashes`, and its not-found stays the single answer for a path no
+      asset owns — the skeleton page is one screen with no deep links (the
+      project rides the `?project=` query parameter), so there is nothing for a
+      history fallback to serve, and a missing asset stays a true `404` rather
+      than an `index.html` wearing its content type.
+    * the ownership gate asks `StaticFiles.lookup_path` itself, so the safe join
+      (a path that escapes the served directory is not a file of it) is the
+      framework's rule, not a second one able to drift from it.
+
+    A `static_dir` that does not exist owns nothing and never matches: the
+    backend-only state of a checkout before the first `npm --prefix frontend run
+    build` answers exactly what it answered before M3. The gate is a stat per
+    request rather than a check at build time, so a rebuild under a running dev
+    server is picked up without a restart.
+    """
+
+    def __init__(self, directory: str) -> None:
+        # `check_dir=False`: the directory's absence is a state this route answers
+        # (own nothing), not a startup refusal — the module-level app is built on
+        # every import, checkouts included.
+        self.files = StaticFiles(directory=directory, check_dir=False)
+
+    def _relative(self, route_path: str) -> str:
+        """The path under the served directory: `/` is the page, and a child's
+        path never carries the leading slash."""
+
+        return "index.html" if route_path == "/" else route_path.lstrip("/")
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+            # Another method is the parent's partial-match business (its 405),
+            # and a websocket scope is the parent's to refuse.
+            return Match.NONE, {}
+        # The root_path-aware path, the same rule `_DoorRoute` uses: behind a
+        # prefix the raw `scope["path"]` is not the path this app was asked for.
+        if self._owns(get_route_path(scope)):
+            return Match.FULL, {}
+        return Match.NONE, {}
+
+    def _owns(self, route_path: str) -> bool:
+        try:
+            _, stat_result = self.files.lookup_path(self._relative(route_path))
+        except (OSError, ValueError):
+            return False
+        return stat_result is not None and stat.S_ISREG(stat_result.st_mode)
+
+    def url_path_for(self, name: str, /, **path_params: Any) -> URLPath:
+        """The built files are not named after any route of the app."""
+
+        raise NoMatchFound(name, path_params)
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # The gate already proved the file exists; `get_response` re-reads it (the
+        # framework's own lookup and 404), so a file deleted between the two
+        # answers the framework's refusal rather than a traceback.
+        response = await self.files.get_response(self._relative(get_route_path(scope)), scope)
+        await response(scope, receive, send)
+
+
 def create_app() -> tuple[FastAPI, Door]:
     """Build one server instance and the MCP door it owns (docs/09 `main.py`).
 
@@ -294,13 +380,20 @@ def create_app() -> tuple[FastAPI, Door]:
     ):
         application.include_router(module_router)
 
-    # The door's route is appended last: Starlette tries routes in the order they were
-    # added, so the REST routers answer first and the door is only reached on a path
-    # they do not have. It is added as a route rather than `mount`ed so the parent keeps
-    # its own partial-match and slash-redirect behaviour, and the M3 static mount lands
-    # in the same queue rather than behind a catch-all (docs/09: the door answers
-    # `serving.mcp_path` and its companion route, nothing else).
+    # Two roads are appended to the queue, in this order: Starlette tries routes in
+    # the order they were added, so the REST routers answer first, the door is only
+    # reached on a path they do not have, and the static mount — claiming only the
+    # files `serving.static_dir` holds — is the last thing standing between an
+    # unmatched path and the parent's own answers. Both are routes rather than
+    # `mount`s so the parent keeps its own partial-match and slash-redirect
+    # behaviour (docs/09: the door answers `serving.mcp_path` and its companion
+    # route, nothing else; the M3 static mount lands in the same queue rather than
+    # behind a catch-all). The static directory is read once here, structural like
+    # the door's mount path: a served directory does not change per request.
     application.router.routes.append(_DoorRoute(door.app, door.paths))
+    application.router.routes.append(
+        _StaticRoute(resolve_system_settings().serving.static_dir)
+    )
     return application, door
 
 

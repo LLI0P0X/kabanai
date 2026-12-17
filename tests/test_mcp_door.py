@@ -247,7 +247,9 @@ async def test_the_door_answers_the_mcp_path_the_settings_name(
         )
 
 
-async def test_the_route_hands_the_door_only_what_the_door_declares(played) -> None:
+async def test_the_route_hands_the_door_only_what_the_door_declares(
+    played, monkeypatch, tmp_path
+) -> None:
     """docs/09: the door answers `serving.mcp_path` and its companion, **on exactly** those.
 
     Two mistakes bracket the right answer, and both are *verified* on these pinned
@@ -267,6 +269,15 @@ async def test_the_route_hands_the_door_only_what_the_door_declares(played) -> N
     Every half of that boundary is asserted here.
     """
 
+    # The boundary this test pins is the door route's, and the M3 static mount
+    # (KBN-81) owns two of the paths below once a build exists: `/` and
+    # `/index.html` answer the built page — the parent answering, the door
+    # still not — but this test's pin is the parent's own 404, and a tree with
+    # `frontend/dist` present would make it depend on build state. Point the
+    # served directory at a path no build owns, so the 404 shape stays asserted
+    # exactly and the mount's own behaviour stays pinned in
+    # `test_ui_skeleton.py`.
+    monkeypatch.setenv("KABANAI_SERVING__STATIC_DIR", str(tmp_path / "no-build"))
     application, door = create_app()
     origin = resolve_system_settings().serving.origin
     http = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=application), base_url=origin)
