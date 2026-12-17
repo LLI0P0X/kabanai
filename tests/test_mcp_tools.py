@@ -3,13 +3,15 @@
 Three tiers, all against a real board, a real bearer and a real MCP client:
 
 * discovery — the door offers the whole docs/06 table, in its order: the tools
-  M1 builds, the declared boundaries installed alongside them since KBN-7 and
-  answering the named refusal (tests/test_boundary_tools.py reads those refusals;
-  `record_review` left the boundary list with M2's review service, KBN-73,
-  `create_subtask` with M2's child mint, KBN-74, and `split_card` with M2's
-  split, KBN-75 — tests/test_create_subtask.py and tests/test_split_card.py
-  walk the built tools),
-  and the amended rows' argument shapes are what the client reads back as a schema;
+  M1 builds, and the declared boundaries that were installed alongside them
+  since KBN-7 — a list now **empty**: `record_review` left it with M2's review
+  service (KBN-73), `create_subtask` with M2's child mint (KBN-74),
+  `split_card` with M2's split (KBN-75), and `request_merge` with M2's merge
+  grant (KBN-79 — tests/test_request_merge.py walks the built tool;
+  tests/test_boundary_tools.py keeps the signature-and-silence promise the
+  boundary owed), so all 23 rows act and tests/test_create_subtask.py,
+  tests/test_split_card.py and tests/test_request_merge.py walk the built tools;
+  the amended rows' argument shapes are what the client reads back as a schema;
 * equality — `list_cards`, `get_card` and `get_card_raw` over the wire answer
   byte-for-byte what the service layer answers, so the door is a transport over
   one service layer rather than a second implementation (docs/06, docs/09);
@@ -69,14 +71,14 @@ DOCS06_TABLE = [
     "report_branch_state",
     "get_branch",
 ]
-#: docs/06's "Declared, not built": declared until M2 builds the service behind
-#: it. It is installed, and answers that named refusal instead of a rule —
-#: tests/test_boundary_tools.py reads that refusal and proves the board stays
-#: silent across it. `record_review` left the set with KBN-73's review service,
-#: `create_subtask` with KBN-74's child mint and `split_card` with KBN-75's
-#: split; tests/test_reviews_module.py, tests/test_create_subtask.py and
-#: tests/test_split_card.py walk the built tools.
-DECLARED_NOT_BUILT = frozenset({"request_merge"})
+#: docs/06's "Declared, not built": the set is now **empty** — `record_review`
+#: left it with KBN-73's review service, `create_subtask` with KBN-74's child
+#: mint, `split_card` with KBN-75's split, and `request_merge` with KBN-79's
+#: merge grant; tests/test_reviews_module.py, tests/test_create_subtask.py,
+#: tests/test_split_card.py and tests/test_request_merge.py walk the built
+#: tools, and tests/test_boundary_tools.py keeps the signature-and-silence
+#: promise the boundary owed a client. Every row of the table acts now.
+DECLARED_NOT_BUILT: frozenset[str] = frozenset()
 
 
 async def _wire(token: str, tool: str, arguments: dict) -> dict:
@@ -136,11 +138,12 @@ async def _actor_id(name: str) -> str:
 
 
 async def test_the_door_offers_every_row_of_the_table_it_declares() -> None:
-    """Discovery is the registry: docs/06's table, in its order, boundaries installed.
+    """Discovery is the registry: docs/06's table, in its order, every row acting.
 
-    A boundary is offered on purpose: a client that cannot discover it guesses a
-    missing tool is a bug, while a discovered one answers the named refusal and
-    writes nothing (tests/test_boundary_tools.py reads those refusals).
+    The boundary list is empty since KBN-79 (`request_merge` was its last row),
+    so the check below holds vacuously — and the promise it guarded survives in
+    tests/test_boundary_tools.py: a built row still declares its signature, and
+    a granting call still writes nothing.
     """
 
     async with Client(Door().server, raise_exceptions=True) as client:

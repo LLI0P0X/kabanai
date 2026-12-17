@@ -1,60 +1,41 @@
-"""KBN-7's boundaries, less the three M2 built: the tool docs/06 declares but
-does not build — `request_merge`.
+"""KBN-79 empties the boundary list: every tool docs/06's table names now acts.
 
-docs/06's "Declared, not built": that row keeps its signature in the tool
-table — the cards and the 02/07 prose already name it — and the door installs
-it, so a client discovers the gap instead of guessing that a missing tool is a
-bug. Every answer is the same body, `NOT_IMPLEMENTED` and a message naming the
-tool, and nothing else: a boundary resolves no names and reads no board, so it
-cannot answer a card refusal, an id refusal or a level gate that would each be
-a partial rule the doc promises a boundary is not.
+docs/06's "Declared, not built" kept a tool's signature in the table and
+installed it on the door, so a client discovered the gap instead of guessing
+that a missing tool is a bug, and the boundary answered one body —
+`NOT_IMPLEMENTED` — reading no board. Four rows left that list as M2 built the
+service behind them, one per card: `record_review` (KBN-73), `create_subtask`
+(KBN-74), `split_card` (KBN-75) and — the last — `request_merge` (KBN-79),
+whose gates tests/test_request_merge.py now walks.
 
-Three rows left this list as M2 built the service behind them, one per card:
-`record_review` (KBN-73, docs/05's L1 sentence pinned as the built tool's
-`LEVEL_REQUIRED` in tests/test_reviews_module.py), `create_subtask` (KBN-74,
-its L1 refusal pinned as the built tool's `LEVEL_REQUIRED` in
-tests/test_create_subtask.py) and `split_card` (KBN-75, its L1 refusal pinned
-as the built tool's `LEVEL_REQUIRED` in tests/test_split_card.py). The boundary
-cases below name the row that is still a boundary.
+What the boundary owed a client survives the build, and is what remains here:
 
-What is asserted, through the same wire the built tools use: the refusal is a
-body rather than a crash even when the arguments name an attempt the board never
-made; the board is silent across it (its audit rows, one card's exact
-`updated_at` and the project's card count are what they were before the call);
-the installed row still advertises the argument shape its table row requires and
-explains itself in the discovery a client reads; the answer comes before any
-gate the row declares, so an L1 agent calling `request_merge` is refused rather
-than silently passed; and a live lease with a real attempt row still gets the
-boundary, so the refusal is about the service M2 writes and not about the
-arguments being fake.
+* the **signature** — the built row still declares the arguments its table row
+  declares (`request_merge` keeps `card_key`), so a client written against
+  docs/06 still compiles its call against the door;
+* the **silence** — a call that grants nothing writes nothing: the grant is a
+  read that publishes no event (docs/07-merging), so the refusal of an
+  unreviewed card leaves the board exactly as it was;
+* and the row **reads the board** now — the answer is the built tool's reading
+  of the card (an unreviewed card answers the review gate's `ILLEGAL_MOVE`
+  naming it), never `NOT_IMPLEMENTED`. The example the boundary carried (an L1
+  caller refused `LEVEL_REQUIRED` by the board's own check, never silently
+  passed) moved to tests/test_request_merge.py with the tool, the way KBN-73,
+  KBN-74 and KBN-75 moved theirs to the file that walked the built tool.
 
-The CLI walk stays synchronous (the CLI owns an event loop, so it is never called from
-inside one) and reaches the wire through `asyncio.run` around a helper — the pattern
-tests/test_mcp_tools.py uses.
+The wire helper is the one tests/test_reviews_module.py uses: a door of its
+own per call, the bearer presented as the MCP stack presents it, and the
+structured body read back as the client reads it.
 """
-
-import asyncio
 
 import httpx2
 from kabanai.core.config import resolve_system_settings
-from kabanai.core.db import readonly, transaction
+from kabanai.core.db import readonly
 from kabanai.events.bus import feed
 from kabanai.mcp import Door
-from kabanai.modules.actors.service import authenticate
-from kabanai.modules.attempts.service import next_task
 from kabanai.modules.cards.service import list_rows, raw
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
-
-#: docs/06's declared row, called with the argument set the row declares.
-DECLARED_CALLS: dict[str, dict] = {
-    "request_merge": {"card_key": "KBN-1"},
-}
-#: the row's required arguments, as the table above declares them: a client
-#  writing the call in advance is only satisfied if the door still advertises them.
-DECLARED_REQUIRED: dict[str, list[str]] = {
-    "request_merge": ["card_key"],
-}
 
 
 async def _wire(token: str, tool: str, arguments: dict) -> dict:
@@ -76,18 +57,13 @@ async def _wire(token: str, tool: str, arguments: dict) -> dict:
     return dict(answer.structured_content)
 
 
-def _call(token: str, tool: str, arguments: dict) -> dict:
-    """The same call from a synchronous test, which owns no event loop of its own."""
-
-    return asyncio.run(_wire(token, tool, arguments))
-
-
 async def _written() -> tuple[int, tuple[str, str, str], int]:
-    """Everything one of the four could have written, in one comparable shape.
+    """Everything a granting call could have written, in one comparable shape.
 
-    Every audit row on the board, one card's exact `updated_at` and stage, and how many
-    cards the project owns: docs/06 promises a tool that answers `NOT_IMPLEMENTED`
-    writes nothing, so minting a card, moving a stage or auditing a write all show here.
+    Every audit row on the board, one card's exact `updated_at` and stage, and how
+    many cards the project owns: the grant is a read (docs/07-merging), so a call
+    that refuses — or one that grants — mints no row, moves no stage and audits
+    no write.
     """
 
     async with readonly() as conn:
@@ -97,124 +73,38 @@ async def _written() -> tuple[int, tuple[str, str, str], int]:
     return events, (card["key"], card["updated_at"], card["stage"]), len(rows)
 
 
-async def _claimed(token: str) -> dict:
-    """A real claim on a real card: the live lease and row the review would need."""
+async def test_the_last_built_row_still_declares_its_signature() -> None:
+    """Discovery is the promise that survives the build: the signature stays.
 
-    async with transaction() as conn:
-        who = await authenticate(conn, presentation=token)
-        card, attempt = await next_task(conn, project_ref="kaban", actor_id=who.id)
-        return {"attempt": attempt.id, "card": card.key}
-
-
-def _agent(call, name: str, level: int) -> str:
-    """An agent of this test's board and a token that reaches the project."""
-
-    code, _body, err = call(["agent", "add", name, "--project", "kaban", "--level", str(level)])
-    assert code == 0, f"the board refused the agent: {err}"
-    code, body, err = call(["token", "issue", "--project", "kaban", "--actor", name])
-    assert code == 0, f"the board refused to mint a token: {err}"
-    return str(body["token"])
-
-
-def _ready_up(call, key: str) -> None:
-    """The two moves a `backlog` card needs before a pick or a claim is legal."""
-
-    for argv in (
-        ["card", "move", key, "--to", "refinement", "--actor", "llipox", "--reason", "spec"],
-        ["card", "move", key, "--to", "ready", "--actor", "llipox", "--reason", "shaped"],
-    ):
-        code, _body, err = call(argv)
-        assert code == 0, f"the board refused a legal move: {err}"
-
-
-async def test_the_door_offers_the_boundary_with_the_shape_its_row_declares() -> None:
-    """Discovery is the promise: the four rows, their arguments, their own explanation.
-
-    A client that cannot discover a tool guesses a missing one is a bug; a discovered
-    boundary says what it is in the schema and keeps the arguments its row declared, so
-    a client written against docs/06 still compiles its call against the door.
+    docs/06's bullet keeps a built row's signature in the table — a client
+    written against docs/06 still compiles its call against the door — so the
+    last boundary, now built, still declares the one argument its row declares.
     """
 
     async with Client(Door().server, raise_exceptions=True) as client:
-        listed = {
-            tool.name: (tool.input_schema, tool.description)
-            for tool in (await client.list_tools()).tools
-        }
-    for name, required in DECLARED_REQUIRED.items():
-        schema, description = listed[name]
-        assert schema.get("required", []) == required, f"{name} stopped declaring its row"
-        assert description is not None, "discovery carries the row's own explanation"
-        assert "declared, not built" in description, "the answer explains what it is"
+        listed = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+    assert listed["request_merge"].get("required", []) == ["card_key"], (
+        "the built row stopped declaring its row's argument"
+    )
 
 
-async def test_not_implemented_is_the_only_answer_a_boundary_gives(played) -> None:
-    """The refusal is a body, and it is the same body whichever row is called.
+async def test_the_built_row_reads_the_board_and_writes_nothing(played) -> None:
+    """The boundary is gone: the answer is the built tool's reading of the card.
 
-    The argument names a card key. Nothing is resolved: an id refusal would
-    mean a lookup happened, and a `BUDGET` or a level gate would mean a rule
-    half-ran. None of it is read, so the body carries only `error`, the code
-    docs/06 names, with no ids in details.
+    `request_merge` on a card that has not passed review answers the review
+    gate's refusal — `ILLEGAL_MOVE` naming the card and the stage the board
+    read — never `NOT_IMPLEMENTED`, and the call writes nothing across it: the
+    feed count, one card's exact `updated_at` and the project's card count are
+    what they were before (the grant is a read; docs/07-merging).
     """
-
-    tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
-    for name, arguments in DECLARED_CALLS.items():
-        body = await _wire(tokens["kaban"], name, arguments)
-        assert set(body) == {"error"}, f"{name} answered more than a refusal"
-        error = body["error"]
-        assert error["code"] == "NOT_IMPLEMENTED", f"{name} answered a different code"
-        assert name in error["message"], "the answer names the row it refused"
-        assert "nothing was written" in error["message"], "the answer states the silence"
-        assert error.get("details") is None, "a boundary reads no board, so it names no ids"
-
-
-async def test_not_implemented_leaves_the_board_silent(played) -> None:
-    """docs/06's promise, checked against the board rather than of the code."""
 
     tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
     before = await _written()
-    for name, arguments in DECLARED_CALLS.items():
-        await _wire(tokens["kaban"], name, arguments)
-    assert await _written() == before, "a declared boundary touched the board"
-
-
-def test_not_implemented_comes_before_the_gate_its_row_declares(played, call) -> None:
-    """The boundary answers before any gate its row declares.
-
-    The L1 example moved with the built tools: docs/05's L1 `record_review`
-    sentence is pinned as the review service's `LEVEL_REQUIRED` in
-    tests/test_reviews_module.py (KBN-73), `create_subtask`'s L1 refusal is
-    pinned the same way in tests/test_create_subtask.py (KBN-74), and
-    `split_card`'s in tests/test_split_card.py (KBN-75). What stays at the
-    boundary: an L1 agent calling a declared row is refused the boundary, not
-    a gate the boundary does not enforce — a refusal either way, never a
-    silent pass.
-    """
-
-    token = _agent(call, "l1-caller", 1)
-    answer = _call(token, "request_merge", DECLARED_CALLS["request_merge"])
-    assert answer["error"]["code"] == "NOT_IMPLEMENTED", "an L1 call was silently passed"
-    assert set(answer) == {"error"}, "the body is the boundary's one answer, nothing else"
-    assert answer["error"].get("details") is None, "the refusal names no actor and no board ids"
-
-
-def test_a_live_attempt_still_gets_not_implemented(played, call) -> None:
-    """The refusal is about the missing service, not about the arguments being fake.
-
-    A card moved to `ready` and picked by an agent leaves a live lease and a real
-    attempt row — the exact target `request_merge` would act on — and the answer
-    is still the boundary: the grant is M2's, and the door gives the card no stage
-    it did not earn and no audit row it did not write. (`record_review` acted on
-    the same target from KBN-73; tests/test_reviews_module.py walks it.)
-    """
-
-    tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
-    _ready_up(call, "KBN-1")
-    token = _agent(call, "claimer", 1)
-    claimed = asyncio.run(_claimed(token))
-    assert claimed["card"] == "KBN-1", "the pick took another card"
-    before = asyncio.run(_written())
-    for name in ("request_merge",):
-        arguments = dict(DECLARED_CALLS[name], attempt_id=claimed["attempt"])
-        answer = _call(tokens["kaban"], name, arguments)
-        assert answer["error"]["code"] == "NOT_IMPLEMENTED", "a live attempt made it start acting"
-    assert asyncio.run(_written()) == before, "the boundary wrote something it promised not to"
+    body = await _wire(tokens["kaban"], "request_merge", {"card_key": "KBN-1"})
+    assert body["error"]["code"] == "ILLEGAL_MOVE", (
+        f"the built row answered the boundary, or a gate it does not own: {body}"
+    )
+    assert body["error"]["details"] == {"card": "KBN-1", "stage": "backlog"}, (
+        f"the refusal did not carry the board fact it read: {body}"
+    )
+    assert await _written() == before, "a grant that refuses wrote something anyway"
