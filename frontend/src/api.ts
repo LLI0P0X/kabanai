@@ -9,6 +9,31 @@
 // same loudness the board's own scan reads give a damaged column (docs/06
 // `list_cards`, KBN-50).
 
+/** The live lease a card carries while one is live (docs/08 Board: "a live
+ *  lease indicator (who works, TTL countdown)"). The projection reads it off
+ *  the card's live attempt row — `status='leased' AND lease_expires_at > now`
+ *  (docs/03-notes) — not the `assignee_actor_id` mirror: docs/03:104 names the
+ *  mirror "UI convenience only", and the countdown needs a TTL the mirror
+ *  does not carry (KBN-82's recorded reading). */
+export interface LeaseInfo {
+  actor_id: string;
+  actor_name: string;
+  /** ISO-8601 UTC stamp with microseconds and an explicit +00:00 offset
+   *  (docs/03-notes): lexicographic order is chronological order. */
+  lease_expires_at: string;
+}
+
+/** The display-only translation state (docs/08 Board, docs/10 M3 —
+ *  `translation.mode=off` stays fine). `title` is the up-to-date translation
+ *  in the viewer's language when one exists, else null — the page then renders
+ *  `title_en`. `stale` marks a translation that exists but can no longer be
+ *  verified against the canonical hash; a card that was never translated is
+ *  not stale, it simply has nothing to badge (KBN-82's recorded reading). */
+export interface TranslationInfo {
+  stale: boolean;
+  title: string | null;
+}
+
 export interface CardProjection {
   key: string;
   stage: string;
@@ -20,6 +45,15 @@ export interface CardProjection {
   /** JSON object of flag name → value (docs/03 `cards.flags`). */
   flags: string;
   title_en: string;
+  /** Open `blocked_by` edges — edges to cards that are not `done` (docs/06,
+   *  docs/04): the count docs/08 names "the blocker count". */
+  blocker_count: number;
+  /** The card's live lease, or null when none is live. */
+  lease: LeaseInfo | null;
+  /** The docs/08 branch-staleness badge: the reported branch state is older
+   *  than the card's last attempt (07-layout — report-only git state). */
+  branch_stale: boolean;
+  translation: TranslationInfo;
 }
 
 /** One projection row with its two JSON columns parsed: what the page renders. */

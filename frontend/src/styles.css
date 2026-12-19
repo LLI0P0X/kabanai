@@ -1,6 +1,7 @@
 /* The skeleton's chrome: seven columns side by side, cards stacked inside
    them, chips for the fields docs/08 names. Layout only — the board's look is
-   not this card's work. */
+   not this card's work. The live-board chips (KBN-82: the lease indicator,
+   the blocker count, the two staleness badges) ride the same `.chip` grammar. */
 
 :root {
   color-scheme: light dark;
@@ -75,11 +76,25 @@ body {
   gap: 0.25rem;
 }
 
+.card-lease {
+  margin: 0.25rem 0;
+}
+
 .chip {
   border: 1px solid currentColor;
   border-radius: 999px;
   padding: 0 0.5rem;
   font-size: 0.75rem;
+}
+
+.chip-lease {
+  font-family: monospace;
+}
+
+.chip-blockers,
+.chip-stale-branch,
+.chip-stale-translation {
+  border-style: dashed;
 }
 
 .lanes {

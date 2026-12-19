@@ -40,7 +40,8 @@ from ...core.errors import (
 from ...core.limits import require_chars, require_tokens, require_words
 from ...core.tokens import hash_token
 from ...events.bus import publish
-from ..actors.repo import find_actor
+from ..actors.models import DEFAULT_LANG, ActorRow
+from ..actors.repo import find_actor, find_human
 from ..actors.service import actor as actor_row
 from ..actors.service import level_of, role_of
 from ..attempts.models import AttemptRow
@@ -2030,3 +2031,177 @@ async def list_rows(
             limit=limit,
         )
     ]
+
+
+async def _viewer_lang(conn, viewer: ActorRow) -> str:
+    """The language the translation badge reads (docs/08: the **user's** `default_lang`).
+
+    The recorded reading (KBN-82, filing picture 5): in single-user mode — the
+    mode docs/08 "Auth" calls a first-class supported one — the badge reads the
+    viewing human's own `default_lang`, the row `kabanai human add --lang`
+    wrote. A bearer that carries no humans row (an agent) has no viewing
+    language, and the answer to that fact is the schema default the humans
+    column itself declares (`actors.models.DEFAULT_LANG`), not one invented
+    here and not a refusal: the badge is a display fact, and the board read is
+    not a human-only door (docs/09: no new auth shape on this route).
+    """
+
+    human = await find_human(conn, viewer.id)
+    return human.default_lang if human is not None else DEFAULT_LANG
+
+
+async def _lease_indicator(conn, *, card_id: str) -> dict[str, Any] | None:
+    """The card's live lease as the indicator renders it, or None when none is live.
+
+    The recorded reading (KBN-82, filing picture 3): the indicator reads the
+    **live lease** — `attempts.repo.live_lease`, the one query docs/03-notes
+    gives ("`status='leased' AND lease_expires_at > now`") — and not the
+    `assignee_actor_id` mirror: docs/03:104 names the mirror "UI convenience
+    only", and the indicator owes a TTL countdown (docs/08: "who works, TTL
+    countdown") that the mirror does not carry. The holder is named, because
+    docs/08 says "who works" and an id is not a name a human reads.
+    """
+
+    lease = await live_lease(conn, card_id=card_id)
+    if lease is None:
+        return None
+    holder = await actor_row(conn, lease.actor_id)
+    return {
+        "actor_id": lease.actor_id,
+        "actor_name": holder.name,
+        "lease_expires_at": lease.lease_expires_at,
+    }
+
+
+async def _branch_stale(conn, *, card: CardRow) -> bool:
+    """The branch-staleness badge: docs/08's "reported branch state older than
+    the card's last attempt", read the way the ledger keeps it (07-layout).
+
+    The recorded readings (KBN-82, filing picture 4):
+
+    * **which state** — the ledger row of the card's **primary** branch
+      (`cards.branch`, the first link, what the `done` gate reads): a card
+      carries one reported branch state as far as the board is concerned, and
+      a stacked secondary branch is a ledger fact, not the card's state. A
+      card with no branch, or a branch never reported (`reported_at` NULL —
+      `link_branch` records the link, `report_branch_state` is what moves the
+      stamp), has no reported state to be old and carries no badge.
+    * **which attempt timing** — the last attempt's `started_at`: the newest
+      attempt `latest_attempt` answers (`for_card` orders by `started_at`
+      descending), and `started_at` is the timing that exists on every row —
+      `ended_at` is NULL on a live attempt — while a report older than the
+      attempt's start cannot reflect its work, which is exactly what the badge
+      says. A card that never attempted has no last attempt to be newer than,
+      and carries no badge.
+
+    The comparison is the TEXT stamp comparison docs/03-notes designs: both
+    stamps carry microseconds and an explicit +00:00 offset, so lexicographic
+    order is chronological order (`core.dtime`).
+    """
+
+    if card.branch is None:
+        return False
+    ledger = await branch_rows(conn, card_id=card.id, branch=card.branch)
+    reported = ledger[0].reported_at if ledger else None
+    if reported is None:
+        return False
+    latest = await latest_attempt(conn, card_id=card.id)
+    if latest is None:
+        return False
+    return reported < latest.started_at
+
+
+def _translation_state(i18n: dict, *, canonical_hash: str | None, lang: str) -> dict[str, Any]:
+    """The display-only translation state (docs/08 Board, docs/10 M3).
+
+    Up-to-date when `i18n[lang].src_hash == canonical_hash` (docs/03:97,103 —
+    `canonical_hash` is "sha256(title_en+description_en), i18n staleness");
+    then the entry's title is what the page renders, and an entry holding no
+    title renders the English, the fallback the page owes every card without a
+    translation. The recorded readings (KBN-82, filing picture 5):
+
+    * an entry that **exists but holds no verifiable `src_hash`** (or a card
+      whose `canonical_hash` the board does not hold) reads **stale**: the
+      board cannot prove a freshness it cannot compare, and the badge is the
+      honest answer to a translation whose currency is unknown.
+    * an entry that **does not exist at all** is **not** stale: a "stale
+      translation" badge on a card that was never translated would claim a
+      translation that never existed. docs/08:12-13's "else English + stale
+      badge" is read narrowly here — the badge marks a translation that is out
+      of date, not the absence of one — and the ambiguity is recorded on the
+      card rather than implemented both ways (docs/08's own M5 wording, "stale
+      badges real", is what the service-backed badge will settle).
+
+    `translation.mode` stays `off` (config default): the badge is display-only,
+    and with no translation job running every card reads the no-entry case.
+    """
+
+    entry = i18n.get(lang)
+    if entry is None:
+        return {"stale": False, "title": None}
+    up_to_date = canonical_hash is not None and entry.get("src_hash") == canonical_hash
+    if up_to_date:
+        return {"stale": False, "title": entry.get("title")}
+    return {"stale": True, "title": None}
+
+
+async def board_rows(
+    conn,
+    *,
+    project_ref: str,
+    stage: str | None = None,
+    viewer: ActorRow,
+) -> list[dict[str, Any]]:
+    """The board page's read (docs/08 "Board"): the queue rows plus the four
+    live-board facts the page renders — the blocker count, the live lease
+    indicator, the branch-staleness badge and the translation state.
+
+    The shape this extension took, recorded on KBN-82: it **extends the
+    existing projection read** rather than standing beside it as a sibling.
+    The route the page reads (`GET /projects/{ref}/cards`) is pinned at the
+    source by `tests/test_ui_skeleton.py`, docs/08 names one board surface, and
+    a second route would be a second door to one view. The extension is one
+    service call — the page's read goes through here and nowhere else — and
+    every fact below is read through the repo of the module that owns the table
+    (docs/09's split rules read backwards: cross-module **reads** are fine, and
+    no second query path is built beside the ones that already exist):
+
+    * **blocker_count** — `blocking_open`, the same read `pickable` and the
+      claim guard sit on: the open `blocked_by` edges, counted. The count
+      semantics docs/06 and docs/04 give — an edge counts while its target is
+      not `done` (filing picture 6) — are that read's semantics, not a new one.
+    * **lease** — `_lease_indicator`, the live lease, named.
+    * **branch_stale** — `_branch_stale`, the report against the last attempt.
+    * **translation** — `_translation_state` over the `i18n` column, in the
+      viewer's language (`_viewer_lang`).
+
+    The per-card reads are the ones the queue reads already make (`list_stage`
+    itself consults `blocking_open` per row); a board-sized batch would be a
+    second query path beside them, and the board is one project's queue at a
+    time. The `i18n` consult makes this read a **scan** in the docs/06
+    06-conventions sense (KBN-50): one damaged column refuses the whole
+    listing through `ScanColumns`, naming every damaged row — never a partial
+    board, and never "no translation" standing in for rows the board could not
+    read. The `None` placeholder below is that order made visible: a row whose
+    `i18n` will not parse carries `None` here and is never returned, because
+    `scan.refuse()` answers before the listing does.
+    """
+
+    rows = await list_stage(conn, project_ref=project_ref, stage=stage)
+    lang = await _viewer_lang(conn, viewer)
+    scan = ScanColumns()
+    board: list[dict[str, Any]] = []
+    for row in rows:
+        dump = row.model_dump(mode="json")
+        dump["blocker_count"] = len(await blocking_open(conn, card_id=row.id))
+        dump["lease"] = await _lease_indicator(conn, card_id=row.id)
+        dump["branch_stale"] = await _branch_stale(conn, card=row)
+        i18n = scan.parse("i18n", row.i18n, card_key=row.key)
+        dump["translation"] = (
+            _translation_state(i18n, canonical_hash=row.canonical_hash, lang=lang)
+            if i18n is not None
+            else None
+        )
+        board.append(dump)
+    scan.refuse()
+    return board

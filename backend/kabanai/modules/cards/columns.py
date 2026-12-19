@@ -44,10 +44,11 @@ at once and why no service, transport or repo holds a kind test of its own
 (docs/06 06-conventions). A column absent from the table is not this guard's
 business: the four *list* columns keep KBN-46's write guard
 (`cards.service.require_list_shape`) and, for the three the payload renders,
-KBN-46's read guard (`cards.service._list_column`), `i18n` holds no shape this
-build declares, and the two attempt entry points keep the parse half alone —
-a wrong-kind `attempts.verification_results` is recorded open in docs/06 rather
-than built here.
+KBN-46's read guard (`cards.service._list_column`), and the two attempt entry
+points keep the parse half alone — a wrong-kind `attempts.verification_results`
+is recorded open in docs/06 rather than built here. `i18n` joined the table at
+KBN-82: the board projection became the first ask to consult the column's kind,
+and docs/06 06-conventions makes every consulting ask refuse the wrong kind.
 
 It lives in a module of its own rather than in `service.py` because
 `repo.distinct_labels` reads a JSON column too, and `repo` may not import the
@@ -123,15 +124,37 @@ def _holds_string_array(value: Any) -> str | None:
     return None
 
 
-#: The JSON shape docs/03 declares for the two `cards` columns this module
+def _holds_lang_map(value: Any) -> str | None:
+    """`None` for the `{lang: {...}}` object docs/03 declares for `i18n`; else the kind found.
+
+    The nested half names the language whose entry is not an object, the way
+    `_holds_string_array` names its items: `{"ru": 7}` is an object, and what
+    is broken inside it is the entry for `ru`. The entry's own keys are not
+    checked here — docs/03 names them, but no reader of this build indexes
+    them positionally: the board badge (KBN-82) reads them with `.get`, and a
+    missing `src_hash` answers "not verifiably up-to-date" rather than a crash.
+    """
+
+    if not isinstance(value, dict):
+        return kind_word(value)
+    for lang, entry in value.items():
+        if not isinstance(entry, dict):
+            return f"an object holding {kind_word(entry)} for {lang}"
+    return None
+
+
+#: The JSON shape docs/03 declares for the three `cards` columns this module
 #: parses — declared once, in this one table, and consulted by `parse_column`
 #: and `ScanColumns.parse` and by nothing else (docs/06 06-conventions, KBN-56).
 #: A column absent from it is not this guard's business: the four *list* columns
 #: keep the write guard `cards.service.require_list_shape` and, for the three
 #: the payload renders, the read guard `cards.service._list_column`, both from
-#: KBN-46; `i18n` holds no shape this build declares; and no `attempts` column
-#: is declared, which is what leaves a wrong-kind `verification_results` the
-#: open question docs/06 records rather than an answer given here.
+#: KBN-46; `i18n` joined the table at KBN-82, when the board projection became
+#: the first ask to consult its kind (docs/06 06-conventions makes every
+#: consulting ask refuse the wrong kind, and the board badge reads the column
+#: once per row); and no `attempts` column is declared, which is what leaves a
+#: wrong-kind `verification_results` the open question docs/06 records rather
+#: than an answer given here.
 #:
 #: `expected` is the wording docs/03's own DDL comment uses for that column, so
 #: the sentence a refusal prints names a shape the caller can go and read. The
@@ -141,6 +164,7 @@ def _holds_string_array(value: Any) -> str | None:
 #: learns nothing.
 COLUMN_SHAPES: Mapping[str, tuple[str, Callable[[Any], str | None]]] = {
     "flags": ("object", _holds_object),
+    "i18n": ("object", _holds_lang_map),
     "labels": ("array of strings", _holds_string_array),
 }
 

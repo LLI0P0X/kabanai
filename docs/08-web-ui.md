@@ -66,8 +66,13 @@ automation needs a human to see.
 ## Live updates
 
 All mutations land in `events`; the UI subscribes to a per-project SSE
-stream (`GET /events/stream?project=<id>&after=<last_id>`, cursor =
-`events.id`). Card views, board badges and lease countdowns update without
+stream (`GET /projects/{ref}/events/stream?after=<last_id>`, cursor =
+`events.id`; the route is project-scoped like its REST siblings, and the
+bearer rides the `Authorization` header — `EventSource` cannot carry it,
+09 Stack. **KBN-82 amendment:** this file used to name
+`GET /events/stream?project=<id>`; the project-scoped route is the one the
+code pins and the tests drive, and the doc was amended to it as a spec
+change). Card views, board badges and lease countdowns update without
 polling. SSE is also how a human watches an attempt "go live": transcript
 tail is **not** streamed through the board (transcripts are files —
 05-runner); the UI links to the file path and, M3+, adds a simple tailer.

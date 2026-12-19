@@ -36,6 +36,21 @@ async def list_actors(conn) -> list[ActorRow]:
     return [ActorRow(**hit._asdict()) for hit in found]
 
 
+async def find_human(conn, actor_id: str) -> HumanRow | None:
+    """The actor's humans row, or None when the actor is not a human (docs/03 graph).
+
+    The board read side asks it for the viewing language (KBN-82): an agent
+    bearer carries no humans row, and the answer to that fact is the schema
+    default the caller falls to — not a second guess about who is watching.
+    """
+
+    found = await conn.execute(select(HUMANS).where(HUMANS.c.actor_id == actor_id))
+    hit = found.first()
+    if hit is None:
+        return None
+    return HumanRow(**hit._asdict())
+
+
 async def insert_actor(conn, *, kind: str, name: str) -> ActorRow:
     row = ActorRow(id=new_ulid(), kind=kind, name=name)
     await conn.execute(insert(ACTORS).values(id=row.id, kind=row.kind, name=row.name))

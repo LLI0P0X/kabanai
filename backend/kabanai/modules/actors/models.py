@@ -95,6 +95,14 @@ ACTOR_KINDS: frozenset[str] = frozenset({"human", "agent"})
 MEMBER_ROLES: frozenset[str] = frozenset({"owner", "maintainer", "member", "viewer"})
 AGENT_STATUSES: frozenset[str] = frozenset({"idle", "working", "paused", "offline"})
 
+#: The schema default of `humans.default_lang` (docs/03 DDL, `server_default
+#: "en"`), named so no service module holds a literal for it — the
+#: `cards/models.py` precedent for schema defaults. The board read side
+#: (`cards.service.board_rows`, KBN-82) reads it for a bearer that carries no
+#: humans row: an agent has no viewing language, and the badge falls to the
+#: default the column itself declares rather than to one invented here.
+DEFAULT_LANG = "en"
+
 
 class ActorRow(BaseModel):
     id: str
@@ -106,7 +114,7 @@ class HumanRow(BaseModel):
     actor_id: str
     email: str | None = None
     auth_hash: str | None = None
-    default_lang: str = "en"
+    default_lang: str = DEFAULT_LANG
 
 
 class AgentRow(BaseModel):

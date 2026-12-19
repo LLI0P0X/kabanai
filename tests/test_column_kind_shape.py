@@ -891,23 +891,33 @@ def test_an_env_escalation_refuses_over_labels_holding_an_object(played, call) -
     )
 
 
-def test_the_declaration_names_the_two_columns_this_card_widened() -> None:
-    """A2: one table, one place, and the two columns docs/03 gives a shape.
+def test_the_declaration_names_exactly_the_columns_the_guard_owns() -> None:
+    """A2: one table, one place, and exactly the columns docs/03 gives a shape.
 
-    `COLUMN_SHAPES` is the only declaration of the shape a guarded column must hold, and it
-    covers `flags` and `labels` and nothing else. `labels` keeps docs/03's own DDL words
-    (`JSON array of strings`) verbatim; `flags` is named by the shape its `JSON: {…}`
-    comment states. A column absent from this table is the next test's business.
+    `COLUMN_SHAPES` is the only declaration of the shape a guarded column must hold. It
+    covers `flags` and `labels` — KBN-56's widening — and `i18n`, which joined at KBN-82:
+    the board projection became the first ask to consult the column's kind, docs/03
+    declares its shape (`{lang:{title,description,src_hash,translated_at}}` — an object of
+    objects), and docs/06 06-conventions makes every consulting ask refuse the wrong kind.
+    `labels` keeps docs/03's own DDL words (`JSON array of strings`) verbatim; `flags` is
+    named by the shape its `JSON: {…}` comment states; `i18n` by its `{lang:{…}}` comment.
+    A column absent from this table is the next test's business.
+
+    The pin moved from two columns to three at KBN-82 and moved at full strength: the
+    set and the shape words below are still exact, so a fourth column joining without
+    docs/03 declaring it — or a shape drifting from what docs/03 gives — fails here the
+    way it failed when the table named two.
     """
 
-    assert set(COLUMN_SHAPES) == {"flags", "labels"}, (
+    assert set(COLUMN_SHAPES) == {"flags", "i18n", "labels"}, (
         f"a column joined the declared shape table without docs/03 declaring it: "
         f"{sorted(COLUMN_SHAPES)}"
     )
     assert {name: shape[0] for name, shape in COLUMN_SHAPES.items()} == {
         "flags": "object",
+        "i18n": "object",
         "labels": "array of strings",
-    }, "the declared shape drifted from what docs/03 gives these two columns"
+    }, "the declared shape drifted from what docs/03 gives these columns"
 
 
 def test_a_column_this_table_does_not_name_keeps_the_guard_that_owns_it(played, call) -> None:

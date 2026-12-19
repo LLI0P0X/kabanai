@@ -13,8 +13,14 @@
   runner-less**. It talks to the server over MCP/HTTP
   only — the process boundary that a microservice split starts from already
   exists on day one.
-- **Frontend: TypeScript + React (Vite), TanStack Query, SSE via
-  EventSource.** Built to static assets and mounted by the backend at `/`;
+- **Frontend: TypeScript + React (Vite), TanStack Query, SSE via a
+  fetch-based stream reader** — the per-project stream requires the
+  `Authorization` header (08 Live updates) and native `EventSource` cannot
+  set headers, while the alternative, a token in the query string, is
+  refused thinking: a token in a URL lands in access logs and proxies. The
+  page reads the stream with `fetch` and parses the SSE frames itself
+  (KBN-82 amendment; the Stack line used to say "SSE via EventSource").
+  Built to static assets and mounted by the backend at `/`;
   in dev, Vite proxies API/MCP/SSE to the backend. Single deploy artifact:
   one container image (backend + built frontend); workers run on any host
   with python + git + claude CLI.
