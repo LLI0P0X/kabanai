@@ -37,6 +37,17 @@ assignee mirror), the badge's language (the viewing human's `default_lang`),
 the overlay's semantics (the `needs_human` flag, the board filtered, the one
 projection read), and the EventSource constraint (the fetch-based reader in
 `frontend/src/feed.ts`).
+
+Review round 2 (owner) added the two pins the suite's human-token legs could
+not carry: **R2-1** — an agent bearer's board read answers without refusal and
+its translation falls to the schema default `DEFAULT_LANG`, imported from
+`actors.models` and never a hardcoded `"en"`, so a drift of the constant away
+from what the service falls to fails the pin (the owner's mutation
+`DEFAULT_LANG → ""` proved the reading unpinned); and **R2-2** — the disclosed
+consequence of `i18n` joining `COLUMN_SHAPES`: `get_card_raw` on a wrong-kind
+column refuses `MALFORMED_COLUMN` instead of echoing, pinned through the door
+in the shape `tests/test_attempt_column_refusal.py` records, with the damage
+seeded the way that file seeds it.
 """
 
 import asyncio
@@ -54,8 +65,11 @@ import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from kabanai.core.config import resolve_system_settings
 from kabanai.core.db import readonly, transaction
 from kabanai.main import create_app
+from kabanai.mcp import Door
+from kabanai.modules.actors.models import DEFAULT_LANG
 from kabanai.modules.actors.service import actor as actor_of
 from kabanai.modules.cards.models import CARDS
 from kabanai.modules.cards.repo import find as find_card_row
@@ -331,6 +345,21 @@ def _actor_id(name: str) -> str:
     return asyncio.run(find())
 
 
+def _canonical_hash(key: str) -> str:
+    """The card's `canonical_hash` off its row — the hash the badge compares
+    the entry's `src_hash` against (docs/03:103)."""
+
+    async def find() -> str:
+        async with readonly() as conn:
+            card = await find_card_row(conn, key)
+        assert card is not None and card.canonical_hash is not None, (
+            f"{key} carries no canonical_hash to compare against"
+        )
+        return card.canonical_hash
+
+    return asyncio.run(find())
+
+
 def test_the_blocker_count_counts_open_edges_and_releases_them_at_done(played, call) -> None:
     """badges-compute, the blocker half: the count docs/08 names rides the
     projection, and its semantics are the board's own — an edge counts while
@@ -471,15 +500,9 @@ def test_the_translation_badge_reads_the_viewers_language(played, call) -> None:
     board: str = played["board"]  # type: ignore[literal-required]
     token: str = played["tokens"]["kaban"]  # type: ignore[index]
 
-    async def canonical(key: str) -> str:
-        async with readonly() as conn:
-            card = await find_card_row(conn, key)
-        assert card is not None and card.canonical_hash is not None
-        return card.canonical_hash
-
-    hash_en = asyncio.run(canonical("KBN-1"))
+    hash_en = _canonical_hash("KBN-1")
     stale = _add(call, "a card whose translation went stale")
-    hash_stale = asyncio.run(canonical(stale))
+    hash_stale = _canonical_hash(stale)
     plain = _add(call, "a card that was never translated")
 
     # The stored write the translation job (M5) would make: no verb of this
@@ -538,6 +561,59 @@ def test_the_translation_badge_reads_the_viewers_language(played, call) -> None:
     assert hers["KBN-1"]["translation"] == {"stale": False, "title": None}, hers["KBN-1"]
 
 
+def test_an_agent_bearer_reads_the_board_at_the_schema_default_language(played, call) -> None:
+    """R2-1 (review round 2, owner): the recorded reading pinned — a bearer
+    that carries no humans row (an agent) has no viewing language, and the
+    answer is the schema default the humans column itself declares
+    (`actors.models.DEFAULT_LANG`), not a refusal and not an invented literal.
+    The constant is **imported, never a hardcoded "en"**, and the seeded entry
+    sits under it and nowhere else — so a drift of the constant away from what
+    the service falls to leaves this leg with no entry to read.
+
+    The mutation the owner proved: the fallback drifting to `""`. The suite's
+    human-token legs stay green under it — every one of them reads as a human
+    — while the agent's translation falls to a language no entry can ever be
+    in (`{"stale": false, "title": null}` where the schema-default reading
+    owes the up-to-date entry's title). This leg goes red with it."""
+
+    board: str = played["board"]  # type: ignore[literal-required]
+    code, _body, err = call(["agent", "add", "runner", "--project", "kaban", "--level", "1"])
+    assert code == 0, f"the agent could not be registered: {err}"
+    code, issued, err = call(["token", "issue", "--project", "kaban", "--actor", "runner"])
+    assert code == 0, f"the token could not be minted: {err}"
+    agent = str(issued["token"])
+
+    # Seeded the way the translation leg seeds: an up-to-date entry under the
+    # imported constant — never a hardcoded "en".
+    _seed_i18n(
+        board,
+        "KBN-1",
+        json.dumps(
+            {
+                DEFAULT_LANG: {
+                    "title": "карта одна",
+                    "description": "описание",
+                    "src_hash": _canonical_hash("KBN-1"),
+                    "translated_at": "2026-12-19T00:00:00.000000+00:00",
+                }
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+    with served() as client:
+        found = client.get("/projects/kaban/cards", headers=bearer(agent))
+    assert found.status_code == 200, (
+        f"the agent bearer's board read was refused: {found.status_code} {found.text[:200]}"
+    )
+    row = {item["key"]: item for item in found.json()}["KBN-1"]
+    assert row["translation"] == {"stale": False, "title": "карта одна"}, (
+        "the agent bearer fell to a language no entry can ever be in — the "
+        f"schema-default ({DEFAULT_LANG!r}) reading owes the seeded entry's "
+        f"title: {row['translation']}"
+    )
+
+
 def _seed_i18n(board: str, key: str, text: str) -> None:
     """One stored write into one card's `i18n`, past every verb — the
     `test_attempt_column_refusal._store` precedent: the column's writer is the
@@ -574,6 +650,65 @@ def test_a_damaged_i18n_column_refuses_the_whole_board_read(played, call) -> Non
         "malformed": [{"card": "KBN-1", "column": "i18n"}],
         "count": 1,
     }, error
+
+
+async def _wire(token: str, tool: str, arguments: dict) -> tuple[bool, dict | None]:
+    """One tool call over the wire, through a door of its own — the shape
+    `tests/test_attempt_column_refusal.py` records: both halves of the answer
+    come back untouched, because a crash reaches the client as a call with no
+    body at all, and a helper that read structured content before the test
+    could look would hide the difference between a refusal and a bodyless
+    crash."""
+
+    origin = resolve_system_settings().serving.origin
+    door = Door()
+    http = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=door.app),
+        base_url=origin,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    async with door.manager.run(), Client(
+        streamable_http_client(f"{origin}{door.path}", http_client=http),
+        raise_exceptions=True,
+    ) as client:
+        answer = await client.call_tool(tool, arguments)
+    content = None if answer.structured_content is None else dict(answer.structured_content)
+    return bool(answer.is_error), content
+
+
+def _ask(token: str, tool: str, arguments: dict) -> tuple[bool, dict | None]:
+    """The same call from a synchronous test, which owns no event loop of its own."""
+
+    return asyncio.run(_wire(token, tool, arguments))
+
+
+def test_get_card_raw_refuses_a_wrong_kind_i18n_instead_of_echoing(played) -> None:
+    """R2-2 (review round 2, owner): the disclosed consequence, pinned. KBN-82
+    joined `i18n` to `COLUMN_SHAPES`, and the raw read (`get_card_raw` →
+    `cards.service.raw`) parses the column through `parse_column` —
+    `JSON_COLUMNS` holds `i18n` — so a wrong-kind column now answers
+    `MALFORMED_COLUMN` instead of the echo the pre-KBN-82 build gave. The
+    consequence is a state unreachable through any service (no writer of
+    `i18n` exists until the M5 translation job), and the fixture damages it the
+    way `tests/test_attempt_column_refusal.py` damages: a stored write past
+    every verb. The mutation the owner proved — dropping `"i18n"` from
+    `JSON_COLUMNS` — makes the raw read stop consulting the guard, and this pin
+    goes red over the echo."""
+
+    board: str = played["board"]  # type: ignore[literal-required]
+    token: str = played["tokens"]["kaban"]  # type: ignore[index]
+    _seed_i18n(board, "KBN-1", '["an", "array", "is", "not", "a", "lang", "map"]')
+
+    is_error, content = _ask(token, "get_card_raw", {"card_key": "KBN-1"})
+    assert content is not None, (
+        f"the door answered get_card_raw with no body at all: is_error={is_error}"
+    )
+    assert "error" in content, (
+        f"the raw view echoed a wrong-kind i18n instead of refusing: {content}"
+    )
+    error = dict(content["error"])
+    assert error["code"] == "MALFORMED_COLUMN", error
+    assert error["details"] == {"card": "KBN-1", "column": "i18n"}, error
 
 
 def test_the_overlay_data_leg_serves_the_escalated_view(played, call) -> None:
