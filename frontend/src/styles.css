@@ -123,3 +123,179 @@ body {
 .board-error {
   color: crimson;
 }
+/* The card detail page (KBN-84): four tabs over the existing reads. Layout only
+   — the detail page's look is not this card's work, the same rule the board's
+   chrome was built under. The chips reuse the board's `.chip` grammar. */
+
+.card {
+  cursor: pointer;
+}
+
+.detail-header {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.detail-title {
+  font-weight: 600;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.5rem 1rem 0;
+}
+
+.tab {
+  border: 1px solid currentColor;
+  border-radius: 6px 6px 0 0;
+  padding: 0.25rem 0.75rem;
+  background: none;
+  cursor: pointer;
+}
+
+.tab-on {
+  font-weight: 600;
+  border-bottom-color: transparent;
+}
+
+.tab-body {
+  padding: 0.5rem 1rem;
+}
+
+.spec {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.spec-column,
+.spec-acceptance {
+  flex: 1 0 16rem;
+}
+
+.spec-column h3,
+.spec-acceptance h3 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 0.25rem;
+}
+
+.spec-title {
+  margin: 0.25rem 0;
+  font-weight: 600;
+}
+
+.spec-description {
+  margin: 0.25rem 0;
+  white-space: pre-wrap;
+}
+
+.spec-empty {
+  opacity: 0.7;
+}
+
+.acceptance-text {
+  display: block;
+}
+
+.acceptance-verify {
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+
+.attempts,
+.activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.attempt,
+.activity-row {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.attempt-header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.attempt-id,
+.activity-id {
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
+.attempt-actor,
+.activity-actor {
+  font-family: monospace;
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.attempt-summary {
+  margin: 0.25rem 0;
+}
+
+.attempt-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.1rem 0.75rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+}
+
+.attempt-facts dt {
+  opacity: 0.7;
+}
+
+.attempt-facts dd {
+  margin: 0;
+}
+
+.attempt-commit {
+  margin-right: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.activity-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.activity-type {
+  font-weight: 600;
+}
+
+.activity-at {
+  font-size: 0.75rem;
+  opacity: 0.7;
+  margin-left: auto;
+}
+
+.config {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.config dt {
+  opacity: 0.7;
+}
+
+.config dd {
+  margin: 0;
+}

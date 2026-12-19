@@ -1,5 +1,7 @@
 import { useState } from "react";
+import type { ParsedCard } from "./api";
 import { Board } from "./Board";
+import { CardDetail } from "./CardDetail";
 
 // How the skeleton page is given what the read needs (recorded readings, KBN-81):
 //
@@ -72,6 +74,12 @@ function ProjectPrompt({ onOpen }: { onOpen: (project: string) => void }) {
 export function App() {
   const [token, setToken] = useState<string>(() => localStorage.getItem(TOKEN_KEY) ?? "");
   const [project, setProject] = useState<string>(projectFromUrl);
+  // The card detail page is client-side view state (the recorded reading on
+  // KBN-84, filing picture 6): clicking a board card names it here, "back" clears
+  // it, and the URL never changes — so the static mount's no-fallback answer is
+  // never exercised by this page. A card belongs to the project it was clicked in,
+  // so changing the project clears the selection.
+  const [selected, setSelected] = useState<ParsedCard | null>(null);
 
   if (token === "") {
     return (
@@ -101,20 +109,31 @@ export function App() {
       <header className="app-header">
         <h1>kabanai board</h1>
         <span className="app-project">{project}</span>
-        <button type="button" onClick={() => setProject("")}>
+        <button
+          type="button"
+          onClick={() => {
+            setSelected(null);
+            setProject("");
+          }}
+        >
           change project
         </button>
         <button
           type="button"
           onClick={() => {
             localStorage.removeItem(TOKEN_KEY);
+            setSelected(null);
             setToken("");
           }}
         >
           change token
         </button>
       </header>
-      <Board project={project} token={token} />
+      {selected === null ? (
+        <Board project={project} token={token} onOpen={setSelected} />
+      ) : (
+        <CardDetail project={project} token={token} card={selected} onBack={() => setSelected(null)} />
+      )}
     </main>
   );
 }

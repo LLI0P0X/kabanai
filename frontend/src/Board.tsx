@@ -73,7 +73,7 @@ function LeaseIndicator({ lease }: { lease: LeaseInfo }) {
   );
 }
 
-function CardView({ card }: { card: ParsedCard }) {
+function CardView({ card, onOpen }: { card: ParsedCard; onOpen: (card: ParsedCard) => void }) {
   const flagsOn = FLAG_KEYS.filter((name) => Boolean(card.flags[name]));
   const labelsOn = SPECIAL_LABELS.filter((name) => card.labels.includes(name));
   // docs/08: the title renders "in user's `default_lang` when an up-to-date
@@ -82,7 +82,10 @@ function CardView({ card }: { card: ParsedCard }) {
   // and the badge marks a translation that exists but is no longer verifiable.
   const title = card.translation.title ?? card.title_en;
   return (
-    <article className="card">
+    // Clicking a card opens the detail page (KBN-84): client-side view state, the
+    // recorded reading on the navigation shape — the URL does not change, so the
+    // static mount's no-fallback answer is never exercised by this page.
+    <article className="card" onClick={() => onOpen(card)}>
       <header>
         <strong className="card-key">{card.key}</strong>
         <span className="card-priority">P{card.priority}</span>
@@ -124,7 +127,15 @@ function CardView({ card }: { card: ParsedCard }) {
   );
 }
 
-export function Board({ project, token }: { project: string; token: string }) {
+export function Board({
+  project,
+  token,
+  onOpen,
+}: {
+  project: string;
+  token: string;
+  onOpen: (card: ParsedCard) => void;
+}) {
   // The swimlane toggle (docs/08: "Swimlane toggle by `domain`"): one lane per
   // domain the read carries, plus "all". Lanes are derived from the data — the
   // skeleton keeps no domain registry of its own.
@@ -200,7 +211,7 @@ export function Board({ project, token }: { project: string; token: string }) {
             {visible
               .filter((card) => card.stage === stage)
               .map((card) => (
-                <CardView key={card.key} card={card} />
+                <CardView key={card.key} card={card} onOpen={onOpen} />
               ))}
           </section>
         ))}

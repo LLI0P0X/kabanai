@@ -74,22 +74,27 @@ export class BoardRefusal extends Error {
   }
 }
 
+/** The refusal a non-ok answer carries: its named code and a message the caller
+ *  can act on (docs/06-conventions). A failure that is not a refusal still names
+ *  itself — the HTTP status it actually got, never a made-up code. One helper for
+ *  every read the page makes, so no route softens a check into a generic failure. */
+async function refusalFrom(response: Response): Promise<BoardRefusal> {
+  const body = (await response.json().catch(() => null)) as
+    | { error?: { code?: string; message?: string } }
+    | null;
+  const refused = body?.error;
+  return new BoardRefusal(
+    refused?.code ?? `HTTP_${response.status}`,
+    refused?.message ?? response.statusText,
+  );
+}
+
 export async function fetchBoard(ref: string, token: string): Promise<ParsedCard[]> {
   const response = await fetch(`/projects/${encodeURIComponent(ref)}/cards`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
-    // A refusal rides its status with the board's named code and a body the
-    // caller can act on (docs/06-conventions). A failure that is not a refusal
-    // still names itself — the HTTP status it actually got, never a made-up code.
-    const body = (await response.json().catch(() => null)) as
-      | { error?: { code?: string; message?: string } }
-      | null;
-    const refused = body?.error;
-    throw new BoardRefusal(
-      refused?.code ?? `HTTP_${response.status}`,
-      refused?.message ?? response.statusText,
-    );
+    throw await refusalFrom(response);
   }
   const rows = (await response.json()) as CardProjection[];
   return rows.map((row) => ({
@@ -97,4 +102,151 @@ export async function fetchBoard(ref: string, token: string): Promise<ParsedCard
     labels: JSON.parse(row.labels) as string[],
     flags: JSON.parse(row.flags) as Record<string, unknown>,
   }));
+}
+
+// ---------------------------------------------------------------------------
+// The card detail page's reads (KBN-84, docs/08 "Card detail"). The four tabs
+// consume the existing reads and nothing else: `GET /cards/{key}` (the spec and
+// the config fields), `GET /cards/{key}/attempts` (the debrief timeline) and
+// `GET /projects/{ref}/events` (the activity feed, filtered to the card
+// client-side — the route carries no card scoping, filing picture 1). No read
+// here grows a projection of its own: the detail read answers the row the cards
+// service produced (pinned by `tests/test_rest_transport.py`), the attempts read
+// answers `attempts.service.history_items`' one caller-facing item, and the feed
+// answers `events/bus.py:feed`'s rows.
+//
+// The parse happens here, at the read, on the KBN-81 precedent: a JSON column
+// the page renders (`labels`, `acceptance`) is parsed once, and a row whose text
+// will not parse fails the whole read rather than contributing a silently empty
+// checklist. Columns the detail page does not render (`flags`, `i18n`,
+// `verification`, `context_pointers`) are not parsed here — the board read
+// already scans `i18n`, and nothing on this page renders the others.
+// ---------------------------------------------------------------------------
+
+/** One acceptance item as docs/03 spells the column: `[{id,text,verify}]`. */
+export interface AcceptanceItem {
+  id: string;
+  text: string;
+  verify?: string;
+}
+
+/** The card detail read (`GET /cards/{key}`), with the two JSON columns the page
+ *  renders parsed. The raw row also carries `flags`, `i18n`, `verification` and
+ *  `context_pointers` as text; this page renders none of them (the Spec tab's
+ *  translation side-by-side leans on the board projection's per-viewer state,
+ *  the recorded reading on KBN-84), so they are not parsed and not typed here. */
+export interface CardDetail {
+  id: string;
+  key: string;
+  stage: string;
+  priority: number;
+  min_level: number;
+  domain: string;
+  labels: string[];
+  title_en: string;
+  description_en: string;
+  acceptance: AcceptanceItem[];
+  canonical_hash: string | null;
+  branch: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The `pointers` object an attempt reported (docs/03): the branch, the commits,
+ *  the transcript file and the rest. The copy rule (docs/06 `get_attempts`) means
+ *  an object that reported nothing answers `{}`, and one that named two keys
+ *  answers those two — so every key is optional here, and the transcript is a
+ *  **file path**, never content (docs/05 duty 5: transcripts are files; the UI
+ *  links to the path and the tailer is M3+, not this card). */
+export interface AttemptPointers {
+  branch?: string;
+  commits?: string[];
+  transcript?: string;
+  files?: string[];
+  stash?: string[];
+}
+
+/** The `usage` object an attempt reported (docs/03): what the run cost. */
+export interface AttemptUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_usd?: number;
+  seconds?: number;
+}
+
+/** One attempt history item — the nine keys docs/06 `get_attempts` names, exactly
+ *  as `attempts.service.history_items` answers them at every door. `actor` is the
+ *  actor **id**, not a name (the recorded reading on KBN-84: docs/08's tab
+ *  enumerations name no actor name, so the page renders the id the read carries
+ *  and grows no read for a name). */
+export interface AttemptItem {
+  attempt: string;
+  actor: string;
+  status: string;
+  outcome: string | null;
+  failure_class: string | null;
+  summary: string | null;
+  verification_results: Array<{ cmd: string; ok: boolean; output_ref?: string }>;
+  pointers: AttemptPointers;
+  usage: AttemptUsage;
+}
+
+/** One audit/feed row as `events/bus.py:feed` answers it (docs/03): the id is the
+ *  `events.id` cursor, oldest first; `card_id` is what the Activity tab filters
+ *  on client-side, the route carrying no card scoping. */
+export interface FeedRow {
+  id: number;
+  project_id: string;
+  type: string;
+  card_id: string | null;
+  attempt_id: string | null;
+  actor_id: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export async function fetchCard(key: string, token: string): Promise<CardDetail> {
+  const response = await fetch(`/cards/${encodeURIComponent(key)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  // The wire row carries the two rendered columns as JSON text; the parsed shape
+  // is what the page renders. The row's other columns (flags, i18n, verification,
+  // context_pointers) ride along untyped and unrendered — the page reads none of
+  // them here (the recorded reading on KBN-84).
+  const row = (await response.json()) as Omit<CardDetail, "labels" | "acceptance"> & {
+    labels: string;
+    acceptance: string;
+  };
+  return {
+    ...row,
+    labels: JSON.parse(row.labels) as string[],
+    acceptance: JSON.parse(row.acceptance) as AcceptanceItem[],
+  };
+}
+
+export async function fetchAttempts(key: string, token: string): Promise<AttemptItem[]> {
+  const response = await fetch(`/cards/${encodeURIComponent(key)}/attempts`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as AttemptItem[];
+}
+
+/** The project feed, oldest first with the `events.id` cursor (docs/03 indexes).
+ *  The Activity tab reads it and filters to one card client-side: the route is
+ *  project-scoped and carries no card scoping (filing picture 1), and the
+ *  acceptance requires the read from the existing project feed. */
+export async function fetchEventFeed(ref: string, token: string): Promise<FeedRow[]> {
+  const response = await fetch(`/projects/${encodeURIComponent(ref)}/events`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as FeedRow[];
 }
