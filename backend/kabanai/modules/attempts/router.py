@@ -1,8 +1,14 @@
 """Thin REST transport for the `attempts` module (docs/06, docs/09 boundary).
 
-Archaeology only at M0/M1: the web UI reads attempt history, claims and closes
-belong to the CLI and to MCP. Lease rules live in `attempts.service`; a route
-here asks that module and renders whatever it returns.
+The web UI reads attempt history here, and since KBN-83 the human claim
+(`claim_task`, docs/08 Card detail: "claim (human lease)") rides this router
+too — the card names five verbs, and of this module's the claim is the one the
+human door carries; closes and debriefs stay the CLI's and MCP's. Lease rules
+live in `attempts.service`; a door here authenticates the bearer through the
+same `authenticate` scoped by the card's project, opens the same `transaction`
+the MCP handler opens, calls the same service function with the resolved actor
+id, and lets a refusal propagate to the app's 403 renderer unchanged (docs/06,
+Two doors one service layer, M3 amendment).
 """
 
 from __future__ import annotations
@@ -11,11 +17,11 @@ from typing import Any
 
 from fastapi import APIRouter, Header
 
-from ...core.db import readonly
+from ...core.db import readonly, transaction
 from ...core.tokens import bearer_presentation
 from ..actors.service import authenticate
 from ..cards.service import find_card
-from .service import find_attempt, history_items
+from .service import claim, find_attempt, history_items
 
 router = APIRouter(tags=["attempts"])
 
@@ -63,3 +69,32 @@ async def one_attempt(ref: str, authorization: str = Header(...)) -> dict[str, A
             project_id=card.project_id,
         )
         return attempt.model_dump(mode="json")
+
+
+@router.post("/cards/{key}/claim")
+async def claim_task(key: str, authorization: str = Header(...)) -> dict[str, Any]:
+    """The human claim (docs/08 Card detail): `claim_task` at the human door.
+
+    A human bearer (level None) takes the `lease.human_ttl_days` window and is
+    not the `needs_human` guard's target — that guard fires for agents only,
+    while the damaged-column consult runs before the kind is learned and refuses
+    at either kind (docs/06 `claim_task`, KBN-58). The stage, blocker, level,
+    domain and cap guards are the service's, exactly as the MCP tool meets
+    them, in the one transaction this door opens; a lost race answers
+    `ALREADY_CLAIMED` through the app's 403 renderer with the service's own
+    body. The answer is the tool's own: `{key, attempt, stage,
+    lease_expires_at}`.
+    """
+
+    async with transaction() as conn:
+        card = await find_card(conn, key)
+        actor = await authenticate(
+            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        )
+        card, attempt = await claim(conn, card_ref=key, actor_id=actor.id)
+        return {
+            "key": card.key,
+            "attempt": attempt.id,
+            "stage": card.stage,
+            "lease_expires_at": attempt.lease_expires_at,
+        }
