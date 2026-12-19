@@ -30,6 +30,12 @@ The shape is `tests/test_rest_transport.py`'s: a TestClient over its own
 server instance. REST writes answer immediately, so the real-server shape the
 SSE tests needed is not owed here (filing picture 9). The MCP wire legs use
 the `tests/test_request_merge.py` pattern: one door of its own per call.
+
+Review round 2 (owner) added the pin CLAUDE.md's closed-model rule owes —
+`extra="forbid"` on every ask model, so an unknown key fails loudly instead
+of being silently dropped — through every body-carrying door; the mutation
+that proves the leg load-bearing (MoveAsk `forbid` → `ignore`) is recorded
+on the leg itself.
 """
 
 import asyncio
@@ -600,3 +606,61 @@ def test_auth_is_the_same_authenticate_scoped_by_the_project(played, call) -> No
         )
         assert unknown.status_code == REFUSAL_STATUS
         assert unknown.json()["error"]["code"] == "UNKNOWN_CARD"
+
+
+# ---------------------------------------------------------------------------
+# Review round 2 (owner): CLAUDE.md's closed-model rule, pinned
+# ---------------------------------------------------------------------------
+
+
+def test_an_unknown_key_answers_422_and_lands_nothing(played, call) -> None:
+    """The closed-model rule pinned: every ask model is closed
+    (`extra="forbid"`), so a key the verb does not carry fails loudly —
+    FastAPI's validation, not the board's 403, because the ask never reached
+    the service — instead of being silently dropped, and nothing of the ask
+    lands. `/claim` carries no body and is not in the loop.
+
+    Load-bearing, proven by the owner's mutation (REVIEW ROUND 2): MoveAsk's
+    `extra="forbid"` → `"ignore"` left the full suite green while the move
+    LANDED with the bogus key (status 200, stage ready) — the door swallowing
+    the caller's intent, the exact regression CLAUDE.md's rule exists to
+    prevent. Under that mutation this leg is the one witness: the `/move`
+    iteration answers 200 instead of 422 and the run stops there
+    (tmp/KBN-83/r2-1-failure.txt). The shape is the refusal legs' card
+    signature: the feed count and the card's `updated_at` untouched, the
+    ledger read back as it stood.
+    """
+
+    tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
+    token = tokens["kaban"]
+    key = _card(call, "the card the unknown key must not move")
+    _move(call, key, "refinement")
+    branch = f"kaban/{key}-closed"
+    _link(call, key, branch, "llipox")
+    asks = (
+        ("move", {"to": "ready", "reason": "a reason", "bogus_key": 1}),
+        ("flag", {"set": {"needs_human": True}, "bogus_key": 1}),
+        (
+            "subtasks",
+            {
+                "title_en": "t",
+                "description_en": "d",
+                "priority": 2,
+                "domain": "code",
+                "bogus_key": 1,
+            },
+        ),
+        ("branches", {"branch": branch, "state": "pushed", "bogus_key": 1}),
+    )
+    with served() as client:
+        before = _card_signature(client, token, key)
+        ledger_before = client.get(f"/cards/{key}/branches", headers=bearer(token)).json()
+        for door, ask in asks:
+            found = client.post(f"/cards/{key}/{door}", json=ask, headers=bearer(token))
+            # The closed model answers the framework's validation, not the
+            # service's refusal: the ask died where it was read.
+            assert found.status_code == 422, f"{door}: {found.status_code}"
+        # Nothing landed: the card's signature and the ledger are untouched —
+        # the unknown key was refused, never dropped on the way to a write.
+        assert _card_signature(client, token, key) == before
+        assert client.get(f"/cards/{key}/branches", headers=bearer(token)).json() == ledger_before
