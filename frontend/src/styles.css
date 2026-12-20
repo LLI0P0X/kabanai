@@ -299,3 +299,64 @@ body {
 .config dd {
   margin: 0;
 }
+/* The actions (KBN-85): the drag's reason capture on the board and the four
+   detail actions. Layout only — the same rule the board's and detail's chrome
+   were built under; the refusal rides `.board-error`, the success `.action-status`. */
+
+.move-form,
+.split-editor,
+.merge-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0.5rem;
+  margin: 0.5rem;
+}
+
+.move-form-prompt {
+  margin: 0;
+}
+
+.move-form textarea,
+.split-editor textarea,
+.split-editor input,
+.merge-form input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.4rem;
+}
+
+.move-form-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.detail-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid currentColor;
+}
+
+.action {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: flex-start;
+}
+
+.action-status {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.split-editor label,
+.merge-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.85rem;
+}

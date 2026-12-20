@@ -5,17 +5,31 @@ import {
   fetchAttempts,
   fetchCard,
   fetchEventFeed,
+  type AcceptanceItem,
   type AttemptItem,
   type CardDetail,
   type FeedRow,
   type ParsedCard,
 } from "./api";
+import {
+  claimCard,
+  describeRefusal,
+  flagCard,
+  mintSubtask,
+  reportBranch,
+  type BranchBody,
+  type ClaimBody,
+  type SubtaskBody,
+} from "./actions";
 
 // The card detail page (docs/08 "Card detail"): the four tabs the doc names, in
-// the order it names them. The page is read-only — the actions docs/08 lists
-// beside the tabs (claim, flag, lower min_level, split, mark merged, request
-// translation refresh) are KBN-85 and the M5 translation service, and the Config
-// tab is display-only on this card (the recorded reading, named in its comment).
+// the order it names them, plus the actions docs/08 lists beside them that this
+// milestone builds (KBN-85): claim (human lease), flag/unflag needs_human, the
+// split editor (create_subtask) and the mark-merged form. The other actions the
+// doc lists stay deferred and named in the card's comment — lower min_level and
+// the translation-refresh request (M5), the review action (record_review's door
+// is the MCP one, filing picture 7) — and the Config tab is display-only (the
+// recorded reading, named in its comment).
 //
 // Navigation (the recorded reading on KBN-84, filing picture 6): client-side view
 // state. The board hands the clicked card to `App`, which renders this page in
@@ -261,6 +275,240 @@ function ConfigTab({ detail }: { detail: CardDetail }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// The actions docs/08 lists beside the tabs (KBN-85). Four of them, the ones
+// this milestone builds: claim (human lease), flag/unflag needs_human, the
+// split editor (create_subtask) and the mark-merged form. Each calls its door
+// through the action layer and holds no rule of its own: the success body
+// lands as the door answered it, and a refusal renders through
+// `describeRefusal` — the named code, the message and the `legal` set
+// unchanged, never a generic failure. The split verb is the narrow reading
+// (filing picture 2): create_subtask through `/subtasks`, the only split-shaped
+// verb with a human door; `split_card`'s keep semantics stay at its own doors.
+// ---------------------------------------------------------------------------
+
+/** The acceptance lines the editor carries as items: one per line, ids
+ *  auto-numbered `a1, a2, …` (the recorded reading — the service validates the
+ *  shape docs/03 declares and refuses a malformed item, never fixed
+ *  client-side). An editor with no lines carries null, the ask's default. */
+function acceptanceItems(lines: string): AcceptanceItem[] | null {
+  const texts = lines
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  if (texts.length === 0) return null;
+  return texts.map((text, index) => ({ id: `a${index + 1}`, text }));
+}
+
+function DetailActions({ card, token }: { card: ParsedCard; token: string }) {
+  // The claim (human lease): the body's attempt and lease stamp land as the
+  // door answered them.
+  const [claim, setClaim] = useState<{ busy: boolean; error: string | null; body: ClaimBody | null }>({
+    busy: false,
+    error: null,
+    body: null,
+  });
+  // The needs_human toggle: the state lands from the door's success body, not
+  // from a re-read of the prop — the body is the fact that landed (the
+  // recorded reading on the card). Clearing is human-only; the service's rule,
+  // its refusal rendered unchanged when the bearer is not.
+  const [needsHuman, setNeedsHuman] = useState<boolean>(card.flags.needs_human === true);
+  const [flag, setFlag] = useState<{ busy: boolean; error: string | null }>({
+    busy: false,
+    error: null,
+  });
+  // The split editor: opens small, mints one child per submit.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [titleEn, setTitleEn] = useState("");
+  const [descriptionEn, setDescriptionEn] = useState("");
+  const [priority, setPriority] = useState("2");
+  const [domain, setDomain] = useState(card.domain);
+  const [acceptance, setAcceptance] = useState("");
+  const [editor, setEditor] = useState<{ busy: boolean; error: string | null; body: SubtaskBody | null }>({
+    busy: false,
+    error: null,
+    body: null,
+  });
+  // The mark-merged form (branch + head sha, docs/07-merging): the frozen-row
+  // refusal on a done card's branch (KBN-79) rides through unchanged.
+  const [branch, setBranch] = useState("");
+  const [headSha, setHeadSha] = useState("");
+  const [merged, setMerged] = useState<{ busy: boolean; error: string | null; body: BranchBody | null }>({
+    busy: false,
+    error: null,
+    body: null,
+  });
+
+  const doClaim = async () => {
+    setClaim({ busy: true, error: null, body: null });
+    try {
+      setClaim({ busy: false, error: null, body: await claimCard(card.key, token) });
+    } catch (error) {
+      setClaim({ busy: false, error: describeRefusal(error), body: null });
+    }
+  };
+  const doFlag = async () => {
+    setFlag({ busy: true, error: null });
+    try {
+      const body = await flagCard(card.key, !needsHuman, token);
+      setNeedsHuman(body.flags.needs_human === true);
+      setFlag({ busy: false, error: null });
+    } catch (error) {
+      setFlag({ busy: false, error: describeRefusal(error) });
+    }
+  };
+  const doSplit = async () => {
+    setEditor((prev) => ({ ...prev, busy: true, error: null }));
+    try {
+      const body = await mintSubtask(
+        card.key,
+        {
+          title_en: titleEn,
+          description_en: descriptionEn,
+          priority: Number(priority),
+          domain,
+          acceptance: acceptanceItems(acceptance),
+        },
+        token,
+      );
+      setEditor({ busy: false, error: null, body });
+      setEditorOpen(false);
+    } catch (error) {
+      setEditor((prev) => ({ ...prev, busy: false, error: describeRefusal(error) }));
+    }
+  };
+  const doMerge = async () => {
+    setMerged({ busy: true, error: null, body: null });
+    try {
+      setMerged({
+        busy: false,
+        error: null,
+        body: await reportBranch(card.key, branch, headSha === "" ? null : headSha, token),
+      });
+    } catch (error) {
+      setMerged({ busy: false, error: describeRefusal(error), body: null });
+    }
+  };
+
+  return (
+    <section className="detail-actions" aria-label="card actions">
+      <div className="action">
+        <button type="button" onClick={() => void doClaim()} disabled={claim.busy}>
+          claim (human lease)
+        </button>
+        {claim.body !== null && (
+          <p className="action-status">
+            claimed — attempt <code>{claim.body.attempt}</code>, lease expires{" "}
+            {claim.body.lease_expires_at}
+          </p>
+        )}
+        {claim.error !== null && <p className="board-error action-error">{claim.error}</p>}
+      </div>
+      <div className="action">
+        <button type="button" onClick={() => void doFlag()} disabled={flag.busy}>
+          {needsHuman ? "unflag needs_human" : "flag needs_human"}
+        </button>
+        {flag.error !== null && <p className="board-error action-error">{flag.error}</p>}
+      </div>
+      <div className="action">
+        <button type="button" onClick={() => setEditorOpen((open) => !open)}>
+          split into subtasks
+        </button>
+        {editor.body !== null && (
+          <p className="action-status">
+            child <code>{editor.body.key}</code> minted in {editor.body.stage}
+          </p>
+        )}
+        {editor.error !== null && <p className="board-error action-error">{editor.error}</p>}
+        {editorOpen && (
+          <form
+            className="split-editor"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void doSplit();
+            }}
+          >
+            <label>
+              title (EN)
+              <input value={titleEn} onChange={(event) => setTitleEn(event.target.value)} required />
+            </label>
+            <label>
+              description (EN)
+              <textarea
+                value={descriptionEn}
+                onChange={(event) => setDescriptionEn(event.target.value)}
+              />
+            </label>
+            <label>
+              priority
+              <input
+                type="number"
+                value={priority}
+                onChange={(event) => setPriority(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              domain
+              <input value={domain} onChange={(event) => setDomain(event.target.value)} required />
+            </label>
+            <label>
+              acceptance (one item per line)
+              <textarea
+                value={acceptance}
+                onChange={(event) => setAcceptance(event.target.value)}
+              />
+            </label>
+            <div className="move-form-buttons">
+              <button type="submit" disabled={editor.busy}>
+                mint child
+              </button>
+              <button type="button" onClick={() => setEditorOpen(false)}>
+                cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+      <div className="action">
+        <form
+          className="merge-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void doMerge();
+          }}
+        >
+          <label>
+            branch
+            <input
+              value={branch}
+              onChange={(event) => setBranch(event.target.value)}
+              placeholder="kaban/…"
+              required
+            />
+          </label>
+          <label>
+            head sha (optional)
+            <input value={headSha} onChange={(event) => setHeadSha(event.target.value)} />
+          </label>
+          {merged.body !== null && (
+            <p className="action-status">
+              reported <code>{merged.body.branch}</code> as {merged.body.status}
+              {merged.body.head_sha !== null && <> · head <code>{merged.body.head_sha}</code></>}
+            </p>
+          )}
+          {merged.error !== null && <p className="board-error action-error">{merged.error}</p>}
+          <div className="move-form-buttons">
+            <button type="submit" disabled={merged.busy || branch.trim() === ""}>
+              mark merged
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}
+
 export function CardDetail({
   project,
   token,
@@ -323,6 +571,7 @@ export function CardDetail({
         {tab === "Activity" && <ActivityTab project={project} token={token} cardId={detail.id} />}
         {tab === "Config" && <ConfigTab detail={detail} />}
       </section>
+      <DetailActions card={card} token={token} />
     </div>
   );
 }

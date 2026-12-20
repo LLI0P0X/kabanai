@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { BoardRefusal, fetchBoard, type LeaseInfo, type ParsedCard } from "./api";
-import { STAGE_ORDER } from "./stages";
+import { describeRefusal, moveStage } from "./actions";
+import { STAGE_ORDER, type Stage } from "./stages";
 import { useBoardFeed } from "./useBoardFeed";
 
 // The card fields docs/08 names that this projection carries: key, title,
@@ -10,8 +11,15 @@ import { useBoardFeed } from "./useBoardFeed";
 // docs/04: labels, not flags). The live-board extensions (KBN-82) ride the
 // same read: the blocker count, the branch-staleness badge, the translation
 // state and the live lease indicator — computed server-side by
-// `cards.service.board_rows` and rendered here. Drag and the other actions
-// are KBN-83/85. This page is read-only.
+// `cards.service.board_rows` and rendered here.
+//
+// The drag between columns (KBN-85, docs/08 Board) rides this page too: a
+// draggable card, a drop target per column, and the reason capture
+// `move_stage` requires — the capture shape is docs-silent and a recorded
+// reading (a small inline form on the board, not `prompt()` and not a dialog
+// library: the form must render the refusal's `legal` set inside itself, and
+// `prompt()` is browser chrome the page does not own). The other actions
+// docs/08 lists are the Card detail's.
 const FLAG_KEYS = ["needs_human", "risk", "suggest_split"] as const;
 const SPECIAL_LABELS = ["risky", "spike"] as const;
 
@@ -23,6 +31,15 @@ const SPECIAL_LABELS = ["risky", "spike"] as const;
 // named here, once, in the module that owns it (the recorded reading on
 // KBN-82, beside `feed.ts`'s reconnect pause).
 const TICK_MS = 1000;
+
+// The click-after-drag guard's clear: the next tick, not a cadence. Some
+// browsers dispatch a click on the drag source after a drop; the guard is set
+// for the duration of the gesture and cleared on the tick after it, so the
+// stray click is suppressed and the next genuine click is not. Named here,
+// once, in the module that owns it (the KBN-82 precedent for UI constants) —
+// no test in this repo can run a browser, so the reading is recorded, not
+// proven.
+const CLICK_GUARD_CLEAR_MS = 0;
 
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
@@ -73,7 +90,17 @@ function LeaseIndicator({ lease }: { lease: LeaseInfo }) {
   );
 }
 
-function CardView({ card, onOpen }: { card: ParsedCard; onOpen: (card: ParsedCard) => void }) {
+function CardView({
+  card,
+  onOpen,
+  onDragStart,
+  onDragEnd,
+}: {
+  card: ParsedCard;
+  onOpen: (card: ParsedCard) => void;
+  onDragStart: (card: ParsedCard) => void;
+  onDragEnd: () => void;
+}) {
   const flagsOn = FLAG_KEYS.filter((name) => Boolean(card.flags[name]));
   const labelsOn = SPECIAL_LABELS.filter((name) => card.labels.includes(name));
   // docs/08: the title renders "in user's `default_lang` when an up-to-date
@@ -84,8 +111,21 @@ function CardView({ card, onOpen }: { card: ParsedCard; onOpen: (card: ParsedCar
   return (
     // Clicking a card opens the detail page (KBN-84): client-side view state, the
     // recorded reading on the navigation shape — the URL does not change, so the
-    // static mount's no-fallback answer is never exercised by this page.
-    <article className="card" onClick={() => onOpen(card)}>
+    // static mount's no-fallback answer is never exercised by this page. The card
+    // is also the drag's source (KBN-85): `draggable`, carrying its key in the
+    // drop's dataTransfer; `onOpen` is the board's guard, so a drop's stray click
+    // never opens the detail.
+    <article
+      className="card"
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/plain", card.key);
+        event.dataTransfer.effectAllowed = "move";
+        onDragStart(card);
+      }}
+      onDragEnd={onDragEnd}
+      onClick={() => onOpen(card)}
+    >
       <header>
         <strong className="card-key">{card.key}</strong>
         <span className="card-priority">P{card.priority}</span>
@@ -149,6 +189,16 @@ export function Board({
   // every card's flag, blocked or not, so the chip filters client-side and
   // no second read exists.
   const [needsHuman, setNeedsHuman] = useState(false);
+  // The drag's pending move (KBN-85): the card key and the column it was
+  // dropped on, awaiting the reason `move_stage` requires. Null when no drag
+  // is mid-capture.
+  const [moveForm, setMoveForm] = useState<{ key: string; to: Stage } | null>(null);
+  const [reason, setReason] = useState("");
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+  // The click-after-drag guard: set for the duration of a drag gesture, so a
+  // drop's stray click on the source never opens the detail.
+  const dragGuard = useRef(false);
   const query = useQuery({
     queryKey: ["cards", project],
     queryFn: () => fetchBoard(project, token),
@@ -174,6 +224,50 @@ export function Board({
   const visible = rows
     .filter((row) => lane === null || row.domain === lane)
     .filter((row) => !needsHuman || row.flags.needs_human === true);
+
+  const beginDrag = (_card: ParsedCard) => {
+    dragGuard.current = true;
+  };
+  const endDrag = () => {
+    window.setTimeout(() => {
+      dragGuard.current = false;
+    }, CLICK_GUARD_CLEAR_MS);
+  };
+  const openCard = (card: ParsedCard) => {
+    if (dragGuard.current) return; // a drop's stray click, suppressed
+    onOpen(card);
+  };
+  const handleDrop = (stage: Stage) => (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    const key = event.dataTransfer.getData("text/plain");
+    const card = rows.find((row) => row.key === key);
+    // A drop on the card's own column is no move; only a drop on another one
+    // opens the reason capture.
+    if (card === undefined || card.stage === stage) return;
+    setMoveError(null);
+    setReason("");
+    setMoveForm({ key, to: stage });
+  };
+  const submitMove = async () => {
+    if (moveForm === null) return;
+    setMoveBusy(true);
+    setMoveError(null);
+    try {
+      // The reason rides as the human typed it, whole — the form never
+      // truncates (filing picture 1); an over-cap reason is the service's
+      // BUDGET refusal, rendered below. On success the board updates through
+      // the feed: the POST lands, the server publishes, the page's own
+      // subscription delivers the frame and the invalidation re-reads — no
+      // second fetch, no optimistic re-fetch (filing picture 3).
+      await moveStage(moveForm.key, moveForm.to, reason, token);
+      setMoveForm(null);
+      setReason("");
+    } catch (error) {
+      setMoveError(describeRefusal(error));
+    } finally {
+      setMoveBusy(false);
+    }
+  };
 
   return (
     <div className="board">
@@ -204,14 +298,61 @@ export function Board({
           needs human
         </button>
       </nav>
+      {moveForm !== null && (
+        <form
+          className="move-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitMove();
+          }}
+        >
+          <p className="move-form-prompt">
+            move <strong>{moveForm.key}</strong> to <strong>{moveForm.to}</strong> — the reason
+            the feed carries
+          </p>
+          <textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            required
+            placeholder="the reason (required — the service caps it; the form never truncates)"
+            aria-label="move reason"
+          />
+          {moveError !== null && <p className="board-error action-error">{moveError}</p>}
+          <div className="move-form-buttons">
+            <button type="submit" disabled={moveBusy || reason.trim() === ""}>
+              move
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMoveForm(null);
+                setMoveError(null);
+              }}
+            >
+              cancel
+            </button>
+          </div>
+        </form>
+      )}
       <div className="columns">
         {STAGE_ORDER.map((stage) => (
-          <section key={stage} className="column">
+          <section
+            key={stage}
+            className="column"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={handleDrop(stage)}
+          >
             <h2 className="column-stage">{stage}</h2>
             {visible
               .filter((card) => card.stage === stage)
               .map((card) => (
-                <CardView key={card.key} card={card} onOpen={onOpen} />
+                <CardView
+                  key={card.key}
+                  card={card}
+                  onOpen={openCard}
+                  onDragStart={beginDrag}
+                  onDragEnd={endDrag}
+                />
               ))}
           </section>
         ))}

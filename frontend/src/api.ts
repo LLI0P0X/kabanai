@@ -63,29 +63,37 @@ export interface ParsedCard extends Omit<CardProjection, "labels" | "flags"> {
 }
 
 /** A refusal the board answered, carrying its named code (docs/06): the code is
- *  what the caller acts on, so the page shows it rather than a generic failure. */
+ *  what the caller acts on, so the page shows it rather than a generic failure.
+ *  The `legal` set rides along when the refusal carries one (KBN-85): the
+ *  illegal-move refusal renders its legal set unchanged, and the set is part of
+ *  the body the caller acts on — never a UI-invented one. */
 export class BoardRefusal extends Error {
   readonly code: string;
+  /** The legal set the service's refusal carries, or null when the code has none. */
+  readonly legal: string[] | null;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, legal: string[] | null = null) {
     super(message);
     this.name = "BoardRefusal";
     this.code = code;
+    this.legal = legal;
   }
 }
 
 /** The refusal a non-ok answer carries: its named code and a message the caller
  *  can act on (docs/06-conventions). A failure that is not a refusal still names
  *  itself — the HTTP status it actually got, never a made-up code. One helper for
- *  every read the page makes, so no route softens a check into a generic failure. */
-async function refusalFrom(response: Response): Promise<BoardRefusal> {
+ *  every answer the page takes — reads and the action layer's writes alike
+ *  (KBN-85), so no route and no door softens a check into a generic failure. */
+export async function refusalFrom(response: Response): Promise<BoardRefusal> {
   const body = (await response.json().catch(() => null)) as
-    | { error?: { code?: string; message?: string } }
+    | { error?: { code?: string; message?: string; legal?: string[] } }
     | null;
   const refused = body?.error;
   return new BoardRefusal(
     refused?.code ?? `HTTP_${response.status}`,
     refused?.message ?? response.statusText,
+    refused?.legal ?? null,
   );
 }
 
