@@ -54,6 +54,16 @@ The recorded readings the legs below rest on (each named in a card comment):
 * **navigation** — the third client-side view on the KBN-85 recorded shape
   (filing picture 6): the URL never changes, so the no-fallback mount is never
   exercised by this page.
+
+Review round 2 (owner) added the two pins the one-producer / one-project legs
+could not carry, each proven load-bearing by the owner's mutation (the new leg
+goes red under it, captured in tmp/KBN-86/): **R2-1** — the divergence
+ATTRIBUTION, pinned by a two-producer walk where each agent's `divergence`
+reads 1, not 2 (dropping `reviewed.actor_id != who.id` counts both fail
+verdicts for every reader); **R2-2** — the stats' PROJECT SCOPING, pinned by a
+cross-project walk where an agent with an attempt on another project's card
+reads all zeros here and shows it there (dropping the join's project filter
+counts the other project's attempt).
 """
 
 import asyncio
@@ -166,6 +176,33 @@ def _mcp(token: str, tool: str, arguments: dict) -> dict:
         return dict(answer.structured_content)
 
     return asyncio.run(run())
+
+
+def _fail_review_walk(call, token: str, card: str, producer: str) -> str:
+    """Walk one producer's card through claim → complete → review_queue →
+    in_review → a human's fail review, so the feed carries a `review.done` with
+    verdict `fail` over the attempt **this** producer made. The reviewer is the
+    bearer of `token` (kaban's human owner) — neither this producer nor any
+    other producer in the walk — so the divergence attribution is isolated to
+    the producer (review round 2's R2-1 leg)."""
+    _to_ready(call, card)
+    attempt = _claim(call, card, producer)
+    code, _body, err = call(["attempt", "complete", attempt, "--outcome", "success"])
+    assert code == 0, f"the board refused the close: {err}"
+    _move(call, card, "review_queue", actor=producer)
+    _move(call, card, "in_review")
+    review = _mcp(
+        token,
+        "record_review",
+        {
+            "card_key": card,
+            "attempt_id": attempt,
+            "items": [{"id": "a1", "pass": False, "note": "the re-run disagreed"}],
+            "verdict": "fail",
+        },
+    )
+    assert review == {"key": card, "verdict": "fail", "stage": "ready"}, review
+    return attempt
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +376,48 @@ def test_the_stats_answer_the_four_facts_docs08_names(played, call) -> None:
     assert stats["divergence"] == 1, stats
 
 
+def test_the_divergence_attributes_each_failed_review_to_its_own_producer(played, call) -> None:
+    """R2-1 (review round 2, owner): the divergence ATTRIBUTION — the card's
+    own one-narrow recorded reading — pinned with a TWO-producer walk. The
+    stats leg above walks ONE producer, so whole-feed counting and attribution
+    answer the same number; this walk gives two agents each a failed review
+    over their own produced attempt, a third actor (kaban's human owner)
+    reviewing both so the reviewer is in neither count. Each agent's
+    `divergence` reads 1 — their own failed review — not 2. Dropping the
+    `reviewed.actor_id != who.id` guard from `agent_stats` would count both
+    fail verdicts for every reader and this leg goes red over it (the owner's
+    mutation answered worker1 2, llipox 2)."""
+
+    token: str = played["tokens"]["kaban"]  # type: ignore[index]
+    _agent(call, "producer1", level=1)
+    _agent(call, "producer2", level=1)
+    p1 = _actor_id("producer1")
+    p2 = _actor_id("producer2")
+    reviewer = _actor_id("llipox")
+
+    card_x = _card(call, "the card producer1 gets failed in review")
+    card_y = _card(call, "the card producer2 gets failed in review")
+    _fail_review_walk(call, token, card_x, "producer1")
+    _fail_review_walk(call, token, card_y, "producer2")
+
+    with served() as client:
+        d1 = client.get(
+            f"/projects/kaban/agents/{p1}/stats", headers=bearer(token)
+        ).json()["divergence"]
+        d2 = client.get(
+            f"/projects/kaban/agents/{p2}/stats", headers=bearer(token)
+        ).json()["divergence"]
+        dr = client.get(
+            f"/projects/kaban/agents/{reviewer}/stats", headers=bearer(token)
+        ).json()["divergence"]
+
+    # Each producer counts their own failed review only — not the other's.
+    assert d1 == 1, f"producer1's divergence counted both fail verdicts: {d1}"
+    assert d2 == 1, f"producer2's divergence counted both fail verdicts: {d2}"
+    # The reviewer is in neither count: they produced no reviewed attempt.
+    assert dr == 0, f"the reviewer's divergence counted reviews they did not produce: {dr}"
+
+
 def test_a_damaged_usage_column_refuses_the_whole_stats_read(played, call) -> None:
     """stats-compute, the scan half (the recorded reading, filing picture 4):
     the stats read **is** a scan in the docs/06 06-conventions sense — it
@@ -397,6 +476,71 @@ def test_a_damaged_usage_column_refuses_the_whole_stats_read(played, call) -> No
     pair = details["malformed"][0]
     assert pair["column"] == "usage" and pair["attempt"] == attempt_damaged, details
     assert pair["card"] == damaged, details
+
+
+def test_the_stats_scope_to_the_project_they_are_read_on(played, call) -> None:
+    """R2-2 (review round 2, owner): the stats' PROJECT SCOPING — CLAUDE.md's
+    "keep scoping every query by project" — pinned with a cross-project walk.
+    Every stats leg above walks one project, so dropping the join's
+    `.where(CARDS.c.project_id == project_id)` filter from
+    `for_actor_in_project` would go unnoticed. This walk gives one agent — a
+    **kild** member — an attempt on a kild card: the other project's read
+    (kild) shows it, and this project's read (kaban) is all zeros, because the
+    join scopes the row set to the cards of the project the read is on. The
+    stats read is project-scoped, not membership-scoped, so reading kaban's
+    stats for a kild agent is the scoping test itself. Without the filter,
+    kaban's read would count the kild attempt and this leg goes red over it
+    (the owner's mutation answered completed 1 on kaban's stats)."""
+
+    token: str = played["tokens"]["kaban"]  # type: ignore[index]
+    kild_token: str = played["tokens"]["kild"]  # type: ignore[index]
+    code, _body, err = call(
+        ["agent", "add", "crossworker", "--project", "kild", "--level", "1"]
+    )
+    assert code == 0, f"the board refused the agent: {err}"
+    actor = _actor_id("crossworker")
+
+    # One completed attempt on a kild card, carrying usage.
+    code, body, err = call(
+        [
+            "card", "add", "--project", "kild", "--actor", "pavel",
+            "--title", "the card crossworker works on in kild",
+        ]
+    )
+    assert code == 0, f"the board refused the kild card: {err}"
+    kild_card = str(body["key"])
+    _move(call, kild_card, "refinement", actor="pavel")
+    _move(call, kild_card, "ready", actor="pavel")
+    attempt = _claim(call, kild_card, "crossworker")
+    code, _body, err = call(
+        [
+            "attempt", "complete", attempt, "--outcome", "success",
+            "--usage-json", json.dumps(_USAGE),
+        ]
+    )
+    assert code == 0, f"the board refused the close: {err}"
+
+    with served() as client:
+        kild_stats = client.get(
+            f"/projects/kild/agents/{actor}/stats", headers=bearer(kild_token)
+        ).json()
+        kaban_stats = client.get(
+            f"/projects/kaban/agents/{actor}/stats", headers=bearer(token)
+        ).json()
+
+    # The other project's read shows the attempt.
+    assert kild_stats["completed"] == 1, kild_stats
+    assert kild_stats["input_tokens"] == 100 and kild_stats["output_tokens"] == 200, kild_stats
+    assert kild_stats["cost_usd"] == 0.05, kild_stats
+    # This project's read is all zeros: the attempt is on kild's card, and the
+    # join scopes the row set by the card's project.
+    for field in (
+        "completed", "failed", "divergence", "input_tokens", "output_tokens", "cost_usd",
+    ):
+        assert kaban_stats[field] == 0, (
+            f"{field} counted another project's attempt: {kaban_stats}"
+        )
+    assert kaban_stats["failure_classes"] == {}, kaban_stats
 
 
 # ---------------------------------------------------------------------------
