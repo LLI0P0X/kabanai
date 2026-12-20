@@ -162,6 +162,18 @@ class _SkillAdded(BaseModel):
     version: StrictInt
 
 
+class _SkillUpdated(BaseModel):
+    """The content update a skill write produced (docs/03 names the `skill.*`
+    family; the member joined the registry with the skills module, KBN-87).
+
+    The same shape as `_SkillAdded`: the fact a write lands is the version the
+    row now holds.
+    """
+
+    name: StrictStr
+    version: StrictInt
+
+
 class _JobQueued(BaseModel):
     lang: StrictStr
     src_hash: StrictStr
@@ -210,6 +222,7 @@ _REGISTRATION: tuple[tuple[str, str, Any], ...] = (
     ("branch.reported", "gitops", _BranchReported),
     ("review.done", "reviews", _ReviewDone),
     ("skill.added", "skills", _SkillAdded),
+    ("skill.updated", "skills", _SkillUpdated),
     ("job.queued", "jobs", _JobQueued),
     ("job.claimed", "jobs", _JobClaimed),
     ("job.done", "jobs", _JobDone),

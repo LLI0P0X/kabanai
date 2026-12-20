@@ -53,6 +53,7 @@ from .modules.cards.router import router as cards_router
 from .modules.gitops.router import router as gitops_router
 from .modules.projects.router import router as projects_router
 from .modules.projects.service import project_id
+from .modules.skills.router import router as skills_router
 
 #: A structured refusal rides a status, not just a body: the request was understood
 #: and the presented actor is not allowed it (docs/06 names the body, not the code).
@@ -376,6 +377,7 @@ def create_app() -> tuple[FastAPI, Door]:
         cards_router,
         attempts_router,
         gitops_router,
+        skills_router,
         feed_router,
     ):
         application.include_router(module_router)

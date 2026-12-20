@@ -3,24 +3,24 @@
 Pull the project's `skills` rows — shared (`project_id` NULL) and the
 project's own — write them to the worktree's `.claude/skills/`, and compare by
 `sha`: an unchanged skill is not rewritten. The table is docs/03's
-(`UNIQUE (project_id, name)`, the `sha` column "workers sync by it"); it holds
-zero rows today and no module reads it, so this duty is the first writer's
-counterpart (the card's own words).
+(`UNIQUE (project_id, name)`, the `sha` column "workers sync by it"); the read
+this duty pulls through landed with the skills library (KBN-87, docs/06
+`get_skills`), and the wrapper's production MCP-client path to call it is
+still owed (open point 1).
 
 The readings this module records (KBN-78's open points):
 
 * **The skills read path (open point 1).** The wrapper is an MCP client and
-  never opens the board DB, and docs/06's tool table names no skill verb — so
-  the duty pulls the rows through a `BoardClient` verb (`get_skills`, named
-  in `board.py`) whose production implementation is **owed**: the server-side
-  read lands with the skills library (docs/10 M4: "Skills library + runner
-  sync"), which also claims the `skill.added` event's owner `skills` (docs/09:
-  a type no module claims is a defect — the ownership table is left alone, the
-  card's narrower reading, rather than reparented). Acceptance item 3 ("no
-  skills read enters backend/") holds literally under this reading: the sync
-  algorithm stays wrapper-side, and the tests prove the duty against a real
-  board whose rows are seeded as test scaffolding, read back by a double
-  answering the verb with the SQL the future read will run.
+  never opens the board DB, so the duty pulls the rows through a `BoardClient`
+  verb (`get_skills`, named in `board.py`). The server-side read landed with
+  the skills library (KBN-87: docs/06's `get_skills` row, `skills.service.
+  read`, the `skills` module claiming the `skill.*` event family — docs/09:
+  a type no module claims is a defect). The wrapper's production MCP-client
+  path is still **owed** the way every verb's is. The sync algorithm stays
+  wrapper-side (KBN-78's acceptance item 3, "no skills read enters backend/"):
+  tests/test_skills.py walks the duty over the production door's body, and
+  tests/test_wrapper_driver.py answers the verb with a double over rows
+  seeded as test scaffolding, running the SQL the production read runs.
 * **The sha comparison (open point 7).** The comparison key is the row's own
   `sha` column against the sha256 of the file in the worktree. No host-side
   state file remembers what was written last: the worktree is per-attempt
@@ -135,10 +135,11 @@ async def sync_project_skills(board: BoardClient, project: str, worktree: Path) 
     """Duty 2's whole leg: pull the project's rows through the board, sync.
 
     The verb the duty calls (`get_skills`) names the read docs/05 duty 2
-    implies and docs/06 does not yet carry: the shared and the project's own
-    rows. Its production implementation is owed (the module docstring, open
-    point 1); until it lands the wrapper has no production path to call it
-    through, and the tests answer it with a double over seeded rows.
+    implies: the shared and the project's own rows — docs/06 carries it and
+    the server-side read is built (KBN-87). The wrapper's production
+    MCP-client path is still owed (the module docstring, open point 1); until
+    it lands the wrapper has no production path to call it through, and the
+    tests answer it with a double over seeded rows.
     """
 
     body = unwrap(await board.get_skills(project))

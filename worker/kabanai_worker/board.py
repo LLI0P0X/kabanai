@@ -96,13 +96,14 @@ class BoardClient(Protocol):
     `NO_TASK` into `None`, the ordinary empty queue. The wrapper never writes a
     server table directly.
 
-    `get_skills` is the one verb whose production implementation is **owed**
-    (KBN-78 open point 1): docs/06's tool table names no skill verb today, and
-    the server-side read lands with the skills library (docs/10 M4: "Skills
-    library + runner sync"), which also claims the `skill.added` event's owner
-    `skills`. Until it lands the wrapper has no production path to call the
-    verb through — the tests answer it with a double over rows seeded as test
-    scaffolding on the test board (tests/test_wrapper_driver.py).
+    `get_skills`'s server-side read landed with the skills library (KBN-87:
+    docs/06's `get_skills` row, `skills.service.read`, and the `skills`
+    module claiming the `skill.*` event family). The production MCP-client
+    path is still **owed** the way every verb's is (KBN-78 open point 1's
+    other half): until it lands the wrapper has no production path to call
+    the verb through — the tests answer it with a double over rows seeded as
+    test scaffolding on the test board (tests/test_wrapper_driver.py), and
+    tests/test_skills.py walks the production door's body into the same duty.
 
     `next_task` and `get_card` are the loop's own (KBN-80, picture 3): the
     atomic claim + lease (docs/06 `next_task` row — the success body

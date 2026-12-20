@@ -140,15 +140,14 @@ sys.exit(int(os.environ.get("STANDIN_EXIT", "0")))
 class SkillsBoard(DoorBoard):
     """DoorBoard plus the `get_skills` verb (KBN-78 open point 1).
 
-    The server-side read the verb names is **owed** — it lands with the skills
-    library (docs/10 M4: "Skills library + runner sync"), which also claims the
-    `skill.added` event's owner `skills`. Until it lands the production MCP
-    client has no door tool to call, so this double answers the verb with the
-    SQL the future read will run: shared (`project_id` NULL) and the project's
-    own rows, from the test board's real `skills` table. The rows are seeded
-    as test scaffolding (the test builds its own board — CLAUDE.md): the table
-    holds zero rows today and no module reads it, so there is no verb to walk
-    through the door yet.
+    The server-side read the verb names landed with the skills library
+    (KBN-87: docs/06's `get_skills` row, `skills.service.read`). The
+    production MCP client is still owed, so this double answers the verb with
+    the SQL the production read runs: shared (`project_id` NULL) and the
+    project's own rows, from the test board's real `skills` table. The rows
+    are seeded as test scaffolding (the test builds its own board —
+    CLAUDE.md); tests/test_skills.py walks the real door's body into the same
+    duty.
     """
 
     def __init__(self, token: str, board_file: Path) -> None:

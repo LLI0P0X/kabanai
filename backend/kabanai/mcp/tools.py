@@ -14,7 +14,7 @@ docs name as the contract.
 
 `TOOLS` is the registry the door installs, in the order of the docs/06 table.
 `request_merge` left the boundary list when M2 built the merge grant behind it
-(KBN-79), and with it the list is empty: all 23 tools act, and none answers a
+(KBN-79), and with it the list is empty: all 24 tools act, and none answers a
 named refusal without reading the board. `record_review` left it when M2 built
 the review service behind it (KBN-73), `create_subtask` when M2 built the child
 mint behind it (KBN-74), and `split_card` when M2 built the split behind it
@@ -60,6 +60,7 @@ from ..modules.gitops.service import link as link_branch_of
 from ..modules.gitops.service import report as report_of
 from ..modules.projects.service import find_project
 from ..modules.reviews.service import record
+from ..modules.skills.service import read as skills_of
 
 
 def _presented() -> str:
@@ -646,6 +647,39 @@ async def get_branch(card_key: str) -> dict[str, object]:
         return refusal(exc)
 
 
+async def get_skills(project: str) -> dict[str, object]:
+    """docs/06 `get_skills`: the project's skills-library rows.
+
+    Shared (`project_id` null) and the project's own, in the body the wrapper's
+    sync duty consumes (docs/05 duty 2, KBN-78): each row names `name`,
+    `version`, `content`, `sha` and `project_id`, and the duty orders them —
+    the project's own winning a name collision (last-wins). `skills.service.
+    read` is the one query path; the handler projects the rows and builds no
+    rule. A project the board does not know answers `UNKNOWN_PROJECT` naming
+    it, never an empty library for a typo. The library is written at the human
+    REST doors only (docs/08 Skills, KBN-87); docs/06 names no skill write
+    verb — an agent reads the library, a maintainer or owner edits it.
+    """
+
+    try:
+        async with readonly() as conn:
+            await _actor_on_project(conn, project)
+            return {
+                "skills": [
+                    {
+                        "name": row.name,
+                        "version": row.version,
+                        "content": row.content,
+                        "sha": row.sha,
+                        "project_id": row.project_id,
+                    }
+                    for row in await skills_of(conn, project_ref=project)
+                ]
+            }
+    except Rejected as exc:
+        return refusal(exc)
+
+
 async def create_subtask(
     parent_key: str,
     title_en: str,
@@ -770,9 +804,11 @@ async def request_merge(card_key: str) -> dict[str, object]:
         return refusal(exc)
 
 
-#: docs/06's table, all 23 rows in the doc's order — every row acts now: the
+#: docs/06's table, all 24 rows in the doc's order — every row acts now: the
 #: last declared boundary left the list when M2 built the merge grant behind it
-#: (KBN-79), the way KBN-73/74/75 left theirs.
+#: (KBN-79), the way KBN-73/74/75 left theirs, and `get_skills` joined at the
+#: end with M4's first card (KBN-87), the way every row since has: appended in
+#: the order the docs' table grew.
 TOOLS: list[Callable[..., object]] = [
     whoami,
     next_task,
@@ -797,4 +833,5 @@ TOOLS: list[Callable[..., object]] = [
     request_merge,
     report_branch_state,
     get_branch,
+    get_skills,
 ]

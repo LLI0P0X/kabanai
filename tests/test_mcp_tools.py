@@ -9,7 +9,8 @@ Three tiers, all against a real board, a real bearer and a real MCP client:
   `split_card` with M2's split (KBN-75), and `request_merge` with M2's merge
   grant (KBN-79 — tests/test_request_merge.py walks the built tool;
   tests/test_boundary_tools.py keeps the signature-and-silence promise the
-  boundary owed), so all 23 rows act and tests/test_create_subtask.py,
+  boundary owed), so all 24 rows act (`get_skills` joined at the end with
+  M4's first card, KBN-87) and tests/test_create_subtask.py,
   tests/test_split_card.py and tests/test_request_merge.py walk the built tools;
   the amended rows' argument shapes are what the client reads back as a schema;
 * equality — `list_cards`, `get_card` and `get_card_raw` over the wire answer
@@ -70,6 +71,7 @@ DOCS06_TABLE = [
     "request_merge",
     "report_branch_state",
     "get_branch",
+    "get_skills",
 ]
 #: docs/06's "Declared, not built": the set is now **empty** — `record_review`
 #: left it with KBN-73's review service, `create_subtask` with KBN-74's child
