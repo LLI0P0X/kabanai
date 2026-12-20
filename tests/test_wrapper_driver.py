@@ -33,9 +33,11 @@ The four acceptance items, each proven here:
   permission profile.
 
 Plus the readings the card records as open points: the skills read path is a
-`BoardClient` verb whose production implementation is owed (open point 1 —
+`BoardClient` verb — its server-side read landed with the skills library
+(KBN-87: docs/06's `get_skills` row, `skills.service.read`), and what stays
+owed is the wrapper's production MCP-client path (open point 1's other half:
 the rows are seeded as test scaffolding on the test board, read back by a
-double answering with the SQL the future read will run), the driver selection
+double answering with the SQL the production read runs), the driver selection
 reads the host config (open point 3), the budgets input is carried not
 enforced (open point 4), the v1 output leg is end-only JSON (open point 5),
 the sha comparison is the row's column against the file's hash (open point
@@ -270,11 +272,13 @@ def _seed_skill(
 ) -> str:
     """One row in the test board's real `skills` table — test scaffolding.
 
-    The table holds zero rows today and no module writes it (the card's own
-    words), so the rows a sync walks are seeded directly. The sha defaults to
-    the sha256 of the content — the reading the wrapper's comparison carries
-    (open point 7); a test may seed a sha that is not the content's hash (the
-    failsafe leg).
+    The skills module writes this table through the create/update doors
+    (KBN-87), but the rows a sync walks are still seeded directly: these
+    tests walk the duty through doubles over scaffolding rows, and the
+    wrapper's production MCP-client path is owed (open point 1). The live
+    board holds zero rows. The sha defaults to the sha256 of the content —
+    the reading the wrapper's comparison carries (open point 7); a test may
+    seed a sha that is not the content's hash (the failsafe leg).
     """
 
     sha = sha if sha is not None else hashlib.sha256(content.encode("utf-8")).hexdigest()
