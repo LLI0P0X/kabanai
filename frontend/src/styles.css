@@ -360,3 +360,95 @@ body {
   gap: 0.1rem;
   font-size: 0.85rem;
 }
+
+/* The agents page (KBN-86): the registry table and the per-agent stats panel.
+   Layout only — the same rule the board's, detail's and actions' chrome were
+   built under; the lease chips reuse the board's `.chip` grammar and the
+   failure chips the detail's `.chip-failure`. */
+
+.app-nav {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.app-nav button {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0.15rem 0.6rem;
+  background: none;
+  cursor: pointer;
+}
+
+.nav-on {
+  font-weight: 600;
+}
+
+.agents {
+  padding: 0.5rem 1rem;
+}
+
+.agent-registry {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.agent-registry th {
+  text-align: left;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.7;
+  border-bottom: 1px solid currentColor;
+  padding: 0.25rem 0.5rem;
+}
+
+.agent-registry td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.agent-row-on td {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.agent-name {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.agent-stats {
+  margin-top: 1rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0.5rem;
+}
+
+.agent-stats h2 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 0.25rem;
+}
+
+.agent-stats-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.1rem 0.75rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.agent-stats-facts dt {
+  opacity: 0.7;
+}
+
+.agent-stats-facts dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}

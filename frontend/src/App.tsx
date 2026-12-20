@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Agents } from "./Agents";
 import type { ParsedCard } from "./api";
 import { Board } from "./Board";
 import { CardDetail } from "./CardDetail";
@@ -80,6 +81,12 @@ export function App() {
   // never exercised by this page. A card belongs to the project it was clicked in,
   // so changing the project clears the selection.
   const [selected, setSelected] = useState<ParsedCard | null>(null);
+  // The agents page is the third client-side view (KBN-86, the KBN-85 recorded
+  // shape, filing picture 6): the header's nav entry names it here, the URL
+  // never changes, and the static mount's no-fallback answer is never exercised
+  // by this page either. A URL-borne shape would owe the mount's fallback
+  // reading (KBN-81/84's recorded moment); this one deliberately needs none.
+  const [view, setView] = useState<"board" | "agents">("board");
 
   if (token === "") {
     return (
@@ -109,10 +116,33 @@ export function App() {
       <header className="app-header">
         <h1>kabanai board</h1>
         <span className="app-project">{project}</span>
+        <nav className="app-nav" aria-label="views">
+          <button
+            type="button"
+            className={view === "board" && selected === null ? "nav-on" : undefined}
+            onClick={() => {
+              setSelected(null);
+              setView("board");
+            }}
+          >
+            board
+          </button>
+          <button
+            type="button"
+            className={view === "agents" ? "nav-on" : undefined}
+            onClick={() => {
+              setSelected(null);
+              setView("agents");
+            }}
+          >
+            agents
+          </button>
+        </nav>
         <button
           type="button"
           onClick={() => {
             setSelected(null);
+            setView("board");
             setProject("");
           }}
         >
@@ -123,16 +153,19 @@ export function App() {
           onClick={() => {
             localStorage.removeItem(TOKEN_KEY);
             setSelected(null);
+            setView("board");
             setToken("");
           }}
         >
           change token
         </button>
       </header>
-      {selected === null ? (
-        <Board project={project} token={token} onOpen={setSelected} />
-      ) : (
+      {selected !== null ? (
         <CardDetail project={project} token={token} card={selected} onBack={() => setSelected(null)} />
+      ) : view === "agents" ? (
+        <Agents project={project} token={token} />
+      ) : (
+        <Board project={project} token={token} onOpen={setSelected} />
       )}
     </main>
   );

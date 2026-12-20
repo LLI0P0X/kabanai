@@ -84,6 +84,7 @@ from .repo import (
 )
 from .repo import (
     dead_leases,
+    for_actor_in_project,
     for_card,
     insert_attempt,
     live_count,
@@ -1227,3 +1228,118 @@ def reported_object(
         column, stored, card_key=card_key, attempt_id=attempt_id
     )
 
+
+
+async def agent_stats(conn, *, project_id: str, actor_id: str) -> dict[str, Any]:
+    """Per-agent stats (docs/08 Agents: "Per-agent stats", KBN-86).
+
+    The four facts docs/08 names, computed from the rows as they stand:
+
+    * `completed` / `failed` — the attempt rows whose `status` is `completed`
+      or `failed`: two of the five values docs/03-notes lists for the row's
+      life. `leased`, `abandoned` and `expired` rows are neither, and the
+      count renders the column as it stands — the budget's counted set
+      (`COUNTED_STATUSES`: failed, expired, abandoned) is docs/02's budget
+      rule, not this page's field; docs/08 names "completed/failed", the
+      row's life status.
+    * `failure_classes` — the histogram of the `failure_class` column over
+      the agent's rows: the classes the rows carry, counted, sorted by name.
+      A class no row carries is absent, not zero — the histogram counts what
+      the rows hold. (A swept row carries `timeout` while its `status` is
+      `expired`: the histogram reads the class column, the counts read the
+      status column — the columns as they stand.)
+    * `input_tokens` / `output_tokens` / `cost_usd` — the sum over the
+      agent's rows of the keys docs/03 declares for `attempts.usage`.
+    * `divergence` — the count docs/07's gate surfaces: the `review.done`
+      events with verdict `fail` whose reviewed attempt this agent produced.
+      The derivation is the card's one narrow recorded reading (filing
+      picture 5): the same attribution shape `failures_at_level` uses —
+      `payload.attempt_id` → the reviewed attempt → its producer — keyed by
+      the agent's actor id instead of its level: "fail verdicts against the
+      agent's own produced attempts." The feed read is the project's (the
+      route is project-scoped), and the verdict word follows the counting
+      query's own (`failures_at_level` reads `payload.verdict == "fail"`;
+      the vocabulary is named once in `reviews.service`, which this module
+      may not import — the import would be circular).
+
+    **The usage scan** (the recorded reading, filing picture 4): this read
+    **is** a scan in the docs/06 06-conventions sense. It consults `usage`
+    once per row over the agent's rows, so one row whose stored text will not
+    parse refuses the **whole** read `MALFORMED_COLUMN` through the same
+    `ScanColumns` guard the history read uses — never a partial sum, and no
+    second guard or code for the summing read. The wrong-kind half of the
+    trigger stays where KBN-56 left it: no `attempts` column is declared in
+    `COLUMN_SHAPES`, so a stored value that parses cleanly but is not the
+    object docs/03 declares for `usage` is not collected by the scan (the
+    history read's settled copy behavior stands untouched), and the sum
+    below reads the object's keys when the value is a mapping — a value that
+    parses to another kind carries no key of the object, and adds nothing.
+    The inner keys' grammar is KBN-64's open question (the write path asks
+    the outer kind only): a value that is not a real number carries no count
+    to add — `bool` is excluded before the numbers, the `kind_word`
+    precedent — and that edge is recorded, not answered.
+
+    The actor is resolved through the actors module's named read first: an id
+    no actor answers is `UNKNOWN_ACTOR`, the board's named code for an
+    unknown id (the `/attempts/{ref}` precedent). The read gates no kind and
+    no membership: the registry lists agents and the page reads stats for
+    those, but the stats over an actor's attempts are that actor's attempt
+    facts — a human's claims are attempts too (docs/08's human claim) — and
+    they answer as they stand.
+    """
+
+    who = await actor_of(conn, actor_id)
+    rows = await for_actor_in_project(conn, actor_id=who.id, project_id=project_id)
+    completed = 0
+    failed = 0
+    classes: dict[str, int] = {}
+    scan = ScanColumns()
+    usages: list[Any] = []
+    for row, card_key in rows:
+        if row.status == "completed":
+            completed += 1
+        elif row.status == "failed":
+            failed += 1
+        if row.failure_class is not None:
+            classes[row.failure_class] = classes.get(row.failure_class, 0) + 1
+        usages.append(
+            scan.parse_attempt("usage", row.usage, card_key=card_key, attempt_id=row.id)
+        )
+    # The scan's one refusal for every damaged row it read, before any sum:
+    # a damaged `usage` column refuses the whole read, never a partial sum.
+    scan.refuse()
+
+    totals: dict[str, int | float] = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+    for usage in usages:
+        if not isinstance(usage, Mapping):
+            # Not the object docs/03 declares for `usage`: KBN-56's open edge
+            # for attempts columns, recorded above — the scan does not collect
+            # it and the sum adds no key it does not hold.
+            continue
+        for key in totals:
+            value = usage.get(key)
+            if isinstance(value, bool):
+                continue  # the kind_word precedent: a boolean is not a number
+            if isinstance(value, int | float):
+                totals[key] += value
+
+    divergence = 0
+    for event in await feed(conn, project_id=project_id, type_in={"review.done"}):
+        if event.payload.get("verdict") != "fail":
+            continue
+        reviewed = await attempt_find(conn, str(event.payload.get("attempt_id", "")))
+        if reviewed is None:
+            continue
+        if reviewed.actor_id != who.id:
+            continue
+        divergence += 1
+
+    return {
+        "completed": completed,
+        "failed": failed,
+        "failure_classes": dict(sorted(classes.items())),
+        "input_tokens": totals["input_tokens"],
+        "output_tokens": totals["output_tokens"],
+        "cost_usd": totals["cost_usd"],
+        "divergence": divergence,
+    }

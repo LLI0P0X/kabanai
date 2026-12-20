@@ -258,3 +258,84 @@ export async function fetchEventFeed(ref: string, token: string): Promise<FeedRo
   }
   return (await response.json()) as FeedRow[];
 }
+
+// ---------------------------------------------------------------------------
+// The Agents page's reads (KBN-86, docs/08 "Agents"): the registry and the
+// per-agent stats. Two routes, both project-scoped like their REST siblings
+// (the KBN-83/85 recorded shape): `GET /projects/{ref}/agents` — the registry,
+// the actors module's read-side extension (`actors.service.registry`) — and
+// `GET /projects/{ref}/agents/{actor_id}/stats` — the stats, the attempts
+// module's (`attempts.service.agent_stats`). The page reads the registry's
+// rows and, per selected agent, the stats; no read here grows a projection of
+// its own, and every fetch is a GET — the page renders no action (the M4
+// deferral is named in the card's comment, not dropped).
+// ---------------------------------------------------------------------------
+
+/** One live lease an agent holds (docs/08 Registry: "live lease"), in the
+ *  entry shape whoami's `leases[]` answers (docs/06) — the same read
+ *  (`attempts.repo.live_for`) feeds both, and the list shape is what that read
+ *  answers: an agent under a raised `max_concurrent_attempts` holds several,
+ *  and the registry's lease column drops none arbitrarily. */
+export interface AgentLease {
+  attempt: string;
+  card_id: string;
+  /** ISO-8601 UTC stamp, the board's one stamp shape (docs/03-notes). */
+  lease_expires_at: string;
+}
+
+/** One registry row (docs/08 Agents: Registry): status, level per project
+ *  (the override read — `project_members.level` when set, else
+ *  `agents.level`), model, last seen, live lease. Beside docs/08's five
+ *  fields the row carries the agent's identity: `actor_id` — what the stats
+ *  route addresses, so the page reads stats by the id the registry answered —
+ *  and `name`, how the page says which agent. */
+export interface AgentRegistryRow {
+  actor_id: string;
+  name: string;
+  status: string;
+  level: number;
+  model: string | null;
+  last_seen_at: string | null;
+  lease: AgentLease[];
+}
+
+/** The per-agent stats (docs/08 Agents: "Per-agent stats"): attempts
+ *  completed/failed, the failure class histogram, tokens + cost from
+ *  `attempts.usage`, and the divergence count docs/07's gate surfaces. The
+ *  answer is the service's own — the page renders it and re-shapes nothing. */
+export interface AgentStats {
+  completed: number;
+  failed: number;
+  /** The failure class histogram: the classes the agent's rows carry,
+   *  counted. A class no row carries is absent, not zero. */
+  failure_classes: Record<string, number>;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  divergence: number;
+}
+
+export async function fetchRegistry(ref: string, token: string): Promise<AgentRegistryRow[]> {
+  const response = await fetch(`/projects/${encodeURIComponent(ref)}/agents`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as AgentRegistryRow[];
+}
+
+export async function fetchAgentStats(
+  ref: string,
+  actorId: string,
+  token: string,
+): Promise<AgentStats> {
+  const response = await fetch(
+    `/projects/${encodeURIComponent(ref)}/agents/${encodeURIComponent(actorId)}/stats`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as AgentStats;
+}

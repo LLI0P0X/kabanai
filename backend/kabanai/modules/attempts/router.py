@@ -3,11 +3,13 @@
 The web UI reads attempt history here, and since KBN-83 the human claim
 (`claim_task`, docs/08 Card detail: "claim (human lease)") rides this router
 too — the card names five verbs, and of this module's the claim is the one the
-human door carries; closes and debriefs stay the CLI's and MCP's. Lease rules
-live in `attempts.service`; a door here authenticates the bearer through the
-same `authenticate` scoped by the card's project, opens the same `transaction`
-the MCP handler opens, calls the same service function with the resolved actor
-id, and lets a refusal propagate to the app's 403 renderer unchanged (docs/06,
+human door carries; closes and debriefs stay the CLI's and MCP's. Since KBN-86
+the per-agent stats (docs/08 Agents: "Per-agent stats") ride it too — the stats
+read the `attempts` table this module owns. Lease rules live in
+`attempts.service`; a door here authenticates the bearer through the same
+`authenticate` scoped by the card's project, opens the same `transaction` the
+MCP handler opens, calls the same service function with the resolved actor id,
+and lets a refusal propagate to the app's 403 renderer unchanged (docs/06,
 Two doors one service layer, M3 amendment).
 """
 
@@ -21,7 +23,8 @@ from ...core.db import readonly, transaction
 from ...core.tokens import bearer_presentation
 from ..actors.service import authenticate
 from ..cards.service import find_card
-from .service import claim, find_attempt, history_items
+from ..projects.service import project_id
+from .service import agent_stats, claim, find_attempt, history_items
 
 router = APIRouter(tags=["attempts"])
 
@@ -98,3 +101,28 @@ async def claim_task(key: str, authorization: str = Header(...)) -> dict[str, An
             "stage": card.stage,
             "lease_expires_at": attempt.lease_expires_at,
         }
+
+
+@router.get("/projects/{ref}/agents/{actor_id}/stats")
+async def agent_stats_route(
+    ref: str,
+    actor_id: str,
+    authorization: str = Header(...),
+) -> dict[str, Any]:
+    """Per-agent stats (docs/08 Agents: "Per-agent stats", KBN-86).
+
+    Answered by `attempts.service.agent_stats` — the read-side extension
+    through the service layer of the module that owns the `attempts` table.
+    The actor is addressed by the id the registry row carries (the page reads
+    stats by the id the registry answered); an id no actor answers is
+    `UNKNOWN_ACTOR`. The bearer authenticates through the same `authenticate`
+    scoped by the project (the KBN-83/85 pattern), and the route holds no rule
+    of its own — a refusal rides the app's 403 renderer.
+    """
+
+    async with readonly() as conn:
+        scope = await project_id(conn, ref)
+        await authenticate(
+            conn, presentation=bearer_presentation(authorization), project_id=scope
+        )
+        return await agent_stats(conn, project_id=scope, actor_id=actor_id)

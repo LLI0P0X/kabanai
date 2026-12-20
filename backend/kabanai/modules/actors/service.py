@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from typing import Any
 
 from ...core.config import resolve_system_settings
 from ...core.dtime import expired, now_text, plus_minutes
@@ -60,6 +61,7 @@ from .repo import (
     insert_human,
     insert_member,
     insert_token,
+    list_members,
     revoke_token,
     touch_agent,
 )
@@ -332,6 +334,70 @@ async def present(
         for row in await live_for(conn, actor_id=who.id)
     ]
     return {**who.model_dump(mode="json"), "scopes": scopes, "projects": projects, "leases": leases}
+
+
+async def registry(conn, *, project_id: str) -> list[dict[str, Any]]:
+    """The agents one project's board carries — docs/08's Registry.
+
+    The row set is the project's agent members: actors carrying an `agents`
+    row and a membership in the named project. The registry lists **agents**,
+    not humans (docs/08's page is the Agents page; `level_of`'s "humans have
+    none" is the same fact), so a human membership drops out at the `agents`
+    row. Each row renders docs/08's fields from the real columns:
+
+    * `status` — the closed set docs/03 declares (`idle|working|paused|
+      offline`), rendered as it stands. This build's writers are measured:
+      claim sets `working`, a close with no remaining live lease sets `idle`
+      and the sweep `offline`; `paused` has no writer until M4's pause.
+    * `level` — the effective level through `level_of`, the override read
+      (`project_members.level` when set, else `agents.level`): the level the
+      agent holds **in this project**, docs/05's override, rendered through
+      the one function that states the rule rather than a second copy of it.
+    * `model`, `last_seen_at` — the `agents` row's own columns.
+    * `lease` — the agent's live leases, `attempts.repo.live_for` per agent:
+      the existing per-actor read the capacity filter and `whoami` read, no
+      second query path. The value is the list that read answers, in the
+      entry shape whoami's `leases[]` names (`{attempt, card_id,
+      lease_expires_at}`), empty when the agent holds none — an agent under a
+      raised `max_concurrent_attempts` holds several, and the column drops
+      none arbitrarily.
+
+    Beside docs/08's five fields the row carries the agent's identity:
+    `actor_id` — what the stats route addresses, so the page reads stats by
+    the id the registry answered — and `name`, how the page says which agent.
+    Rows answer in name order (the `find_actor` list precedent), stable
+    across reads.
+    """
+
+    rows: list[dict[str, Any]] = []
+    for member in await list_members(conn, project_id=project_id):
+        agent = await find_agent(conn, member.actor_id)
+        if agent is None:
+            continue  # a human membership: the registry lists agents, not humans
+        holder = await actor(conn, member.actor_id)
+        leases = await live_for(conn, actor_id=member.actor_id)
+        rows.append(
+            {
+                "actor_id": member.actor_id,
+                "name": holder.name,
+                "status": agent.status,
+                "level": await level_of(
+                    conn, project_id=project_id, actor_id=member.actor_id
+                ),
+                "model": agent.model,
+                "last_seen_at": agent.last_seen_at,
+                "lease": [
+                    {
+                        "attempt": row.id,
+                        "card_id": row.card_id,
+                        "lease_expires_at": row.lease_expires_at,
+                    }
+                    for row in leases
+                ],
+            }
+        )
+    rows.sort(key=lambda row: str(row["name"]))
+    return rows
 
 
 async def role_of(conn, *, project_id: str, actor_id: str) -> str | None:

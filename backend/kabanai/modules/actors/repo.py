@@ -130,6 +130,26 @@ async def find_member(conn, *, project_id: str, actor_id: str) -> MemberRow | No
     return MemberRow(**hit._asdict())
 
 
+async def list_members(conn, *, project_id: str) -> list[MemberRow]:
+    """Every membership one project carries (docs/03 `project_members`).
+
+    The registry read side asks it for the project's row set (KBN-86): the
+    registry lists the agents the project carries, and the membership is what
+    says an actor belongs to this project — humans included, which the service
+    filters out (the registry lists agents, not humans). The project is
+    required like every read on this board (docs/09: keep scoping every query
+    by project). Ordered by actor_id — the registration order, stable across
+    reads; the service renders the registry in name order beside it.
+    """
+
+    found = await conn.execute(
+        select(PROJECT_MEMBERS)
+        .where(PROJECT_MEMBERS.c.project_id == project_id)
+        .order_by(PROJECT_MEMBERS.c.actor_id)
+    )
+    return [MemberRow(**hit._asdict()) for hit in found]
+
+
 async def insert_member(
     conn,
     *,
