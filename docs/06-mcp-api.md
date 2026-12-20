@@ -36,9 +36,18 @@ mark-merged form of 07-merging) in the gitops router. **M4 amendment
 `POST /projects/{ref}/skills` (create) and `PUT /projects/{ref}/skills/{name}`
 (update) in the skills router, the human-side writer docs/08's Skills editor
 calls; the bearer authenticates the same way, scoped by the project, and the
-role gate (maintainer/owner) and the versioned write are the service's. The
-library's read stays an MCP tool (`get_skills` below): this doc names no
-skill write verb. The bearer is the
+role gate (maintainer/owner) and the versioned write are the service's.
+**M4 amendment (KBN-88):** the library's read answers at both doors — the MCP
+tool (`get_skills` below) and the REST sibling `GET /projects/{ref}/skills`,
+the Skills page's list read, in the skills router: the bearer authenticates the
+same way, scoped by the project, the read carries no role gate (registry and
+board reads carry none), and both answer from the same `skills.service.read`
+call, the sibling responding with the tool's field set
+`{name, version, content, sha, project_id}` bare (the registry precedent
+`GET /projects/{ref}/agents`' shape), the one field-set builder
+(`skills.service.public_fields`, KBN-54's rule) forwarding both — one library
+reads identically at both doors. This doc still names no skill write verb: the
+writes stay the two human doors above. The bearer is the
 human's own API token — the UI runs behind token auth without login, a
 single-user deployment being a first-class supported mode (08-auth). A door
 holds no rule of its own: it authenticates through the same `authenticate`

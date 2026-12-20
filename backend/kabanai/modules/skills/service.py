@@ -7,7 +7,7 @@ KBN-78's double established it), and the writes are the versioned human doors
 the comparison, the layout and the ordering are the duty's (worker/), and a
 row's `sha` is what they compare by.
 
-The readings this module records (KBN-87):
+The readings this module records (KBN-87, plus KBN-88's field-set bullet):
 
 * **sha is sha256 of the UTF-8 content** — the family the repo's hashes keep
   (`core.tokens.hash_token`), and the wrapper's comparison key: a differently-
@@ -28,11 +28,19 @@ The readings this module records (KBN-87):
   and the debrief/title caps, none names skill content; a new key owes a
   docs/09 row and a closed-model entry, outside this card's named scope
   (filing picture 8's reading, recorded in the card comment).
+
+And the reading KBN-88 adds:
+
+* **The field set is built once** — `public_fields` is the library's only
+  caller-facing projection (docs/06's one-field-set rule, KBN-54); both the
+  MCP tool and the REST read sibling forward it, so neither transport builds
+  its own view and one library reads identically at both doors.
 """
 
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 from ...core.errors import CONFLICT, ROLE_REQUIRED, reject
 from ...events.bus import publish
@@ -79,6 +87,27 @@ async def read(conn, *, project_ref: str) -> list[SkillRow]:
 
     project = await find_project(conn, project_ref)
     return await rows_for(conn, project_id=project.id)
+
+
+def public_fields(row: SkillRow) -> dict[str, Any]:
+    """One row's caller-facing field set — docs/06 `get_skills`' five keys.
+
+    Built here, the place every transport calls, under the one-field-set rule
+    docs/06's `get_attempts` row states ("the field set is named once; no
+    transport builds its own view" — KBN-54, the `get_comments` pattern). The
+    MCP tool wraps the list in `{"skills": [...]}` and the REST sibling (KBN-88)
+    answers it bare, but both forward these same five keys: one library reads
+    identically at both doors, and the wrapper's sync duty compares the row's
+    `sha` — the value the Skills page displays (KBN-88's cross-reference leg).
+    """
+
+    return {
+        "name": row.name,
+        "version": row.version,
+        "content": row.content,
+        "sha": row.sha,
+        "project_id": row.project_id,
+    }
 
 
 async def create(

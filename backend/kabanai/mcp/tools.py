@@ -60,6 +60,7 @@ from ..modules.gitops.service import link as link_branch_of
 from ..modules.gitops.service import report as report_of
 from ..modules.projects.service import find_project
 from ..modules.reviews.service import record
+from ..modules.skills.service import public_fields
 from ..modules.skills.service import read as skills_of
 
 
@@ -654,11 +655,14 @@ async def get_skills(project: str) -> dict[str, object]:
     sync duty consumes (docs/05 duty 2, KBN-78): each row names `name`,
     `version`, `content`, `sha` and `project_id`, and the duty orders them —
     the project's own winning a name collision (last-wins). `skills.service.
-    read` is the one query path; the handler projects the rows and builds no
-    rule. A project the board does not know answers `UNKNOWN_PROJECT` naming
-    it, never an empty library for a typo. The library is written at the human
-    REST doors only (docs/08 Skills, KBN-87); docs/06 names no skill write
-    verb — an agent reads the library, a maintainer or owner edits it.
+    read` is the one query path and `skills.service.public_fields` the one
+    field-set builder (KBN-54's rule, KBN-88): the handler wraps the body and
+    builds no rule — the REST sibling `GET /projects/{ref}/skills` forwards the
+    same five keys bare, so one library reads identically at both doors. A
+    project the board does not know answers `UNKNOWN_PROJECT` naming it, never
+    an empty library for a typo. The library is written at the human REST doors
+    only (docs/08 Skills, KBN-87); docs/06 names no skill write verb — an agent
+    reads the library, a maintainer or owner edits it.
     """
 
     try:
@@ -666,14 +670,7 @@ async def get_skills(project: str) -> dict[str, object]:
             await _actor_on_project(conn, project)
             return {
                 "skills": [
-                    {
-                        "name": row.name,
-                        "version": row.version,
-                        "content": row.content,
-                        "sha": row.sha,
-                        "project_id": row.project_id,
-                    }
-                    for row in await skills_of(conn, project_ref=project)
+                    public_fields(row) for row in await skills_of(conn, project_ref=project)
                 ]
             }
     except Rejected as exc:

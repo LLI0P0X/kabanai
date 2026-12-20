@@ -3,6 +3,7 @@ import { Agents } from "./Agents";
 import type { ParsedCard } from "./api";
 import { Board } from "./Board";
 import { CardDetail } from "./CardDetail";
+import { Skills } from "./Skills";
 
 // How the skeleton page is given what the read needs (recorded readings, KBN-81):
 //
@@ -86,7 +87,9 @@ export function App() {
   // never changes, and the static mount's no-fallback answer is never exercised
   // by this page either. A URL-borne shape would owe the mount's fallback
   // reading (KBN-81/84's recorded moment); this one deliberately needs none.
-  const [view, setView] = useState<"board" | "agents">("board");
+  // The skills page is the next view in the same recorded shape (KBN-88, the
+  // card's filing picture 6): the nav entry names it, the URL never changes.
+  const [view, setView] = useState<"board" | "agents" | "skills">("board");
 
   if (token === "") {
     return (
@@ -137,6 +140,16 @@ export function App() {
           >
             agents
           </button>
+          <button
+            type="button"
+            className={view === "skills" ? "nav-on" : undefined}
+            onClick={() => {
+              setSelected(null);
+              setView("skills");
+            }}
+          >
+            skills
+          </button>
         </nav>
         <button
           type="button"
@@ -164,6 +177,8 @@ export function App() {
         <CardDetail project={project} token={token} card={selected} onBack={() => setSelected(null)} />
       ) : view === "agents" ? (
         <Agents project={project} token={token} />
+      ) : view === "skills" ? (
+        <Skills project={project} token={token} />
       ) : (
         <Board project={project} token={token} onOpen={setSelected} />
       )}

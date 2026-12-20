@@ -452,3 +452,86 @@ body {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+
+/* The skills page (KBN-88): the library listing and the two write forms.
+   Layout only — the same rule the agents' block was built under; the forms
+   reuse the actions' `.move-form-buttons`, the refusal `.board-error` and the
+   success `.action-status`, and the editor/create containers mirror the
+   `.split-editor` shape. */
+
+.skills {
+  padding: 0.5rem 1rem;
+}
+
+.skill-registry {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.skill-registry th {
+  text-align: left;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.7;
+  border-bottom: 1px solid currentColor;
+  padding: 0.25rem 0.5rem;
+}
+
+.skill-registry td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.skill-row-on td {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.skill-name {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.skill-sha {
+  font-size: 0.75rem;
+  word-break: break-all;
+}
+
+.skill-editor,
+.skill-create {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.skill-editor h2,
+.skill-create h2 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0;
+}
+
+.skill-editor label,
+.skill-create label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.85rem;
+}
+
+.skill-editor textarea,
+.skill-create textarea,
+.skill-create input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.4rem;
+}

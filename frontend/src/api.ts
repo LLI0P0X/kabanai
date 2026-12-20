@@ -339,3 +339,35 @@ export async function fetchAgentStats(
   }
   return (await response.json()) as AgentStats;
 }
+
+// ---------------------------------------------------------------------------
+// The Skills page's read (KBN-88, docs/08 "Skills"): the library listing. One
+// route — `GET /projects/{ref}/skills`, the REST sibling of docs/06's
+// `get_skills` — answering from the same `skills.service.read` call in the
+// tool's field set, so the page and the wrapper's sync duty read one library
+// identically. The route is spelled here once, on the fetchRegistry precedent.
+// ---------------------------------------------------------------------------
+
+/** One skills-library row — docs/06 `get_skills`' field set exactly: the
+ *  wrapper's sync duty consumes the same five keys (docs/05 duty 2, KBN-78),
+ *  and the row's `sha` is what the duty compares by — the value the page
+ *  displays beside the content it hashes (KBN-88's cross-reference leg). */
+export interface SkillRow {
+  name: string;
+  version: number;
+  content: string;
+  sha: string;
+  /** null = workspace-shared (docs/03 `skills.project_id` NULL); the page
+   *  renders the scope from it — "workspace shared" vs the project's own. */
+  project_id: string | null;
+}
+
+export async function fetchSkills(ref: string, token: string): Promise<SkillRow[]> {
+  const response = await fetch(`/projects/${encodeURIComponent(ref)}/skills`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as SkillRow[];
+}

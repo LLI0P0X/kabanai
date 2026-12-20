@@ -1,7 +1,10 @@
 // The action layer (KBN-85, docs/08's action list): the five human write
 // doors — the drag's `move_stage`, the human claim, the `needs_human`
 // flag/unflag, the subtask mint behind the split editor, and the branch
-// report behind the mark-merged form.
+// report behind the mark-merged form — plus the skills library's two write
+// doors (KBN-87's, reached from the Skills page, KBN-88): the create form's
+// POST and the editor's PUT save, the one write door that is not a POST
+// (which is why the door helper below is method-aware).
 //
 // The page holds no rule of its own (docs/09 boundary, docs/06 "Two doors,
 // one service layer"): every call produces exactly the door's ask body — the
@@ -65,6 +68,19 @@ export interface BranchAskBody {
   head_sha: string | null;
 }
 
+/** `SkillCreateAsk`'s two fields (skills.router): the create form's ask —
+ *  the skill's name and its SKILL.md body as raw markdown text. */
+export interface SkillCreateAskBody {
+  name: string;
+  content: string;
+}
+
+/** `SkillUpdateAsk`'s one field (skills.router): the editor's ask — the new
+ *  content; the name rides the URL, not the body. */
+export interface SkillUpdateAskBody {
+  content: string;
+}
+
 /** The move door's ask: `MoveAsk`'s two fields, exactly. The reason is the
  *  text the human typed, whole — the form never truncates it (filing
  *  picture 1); the service's cap answers `BUDGET` and this layer renders it. */
@@ -97,6 +113,19 @@ export function subtaskAsk(values: SubtaskEditorValues): SubtaskAskBody {
  *  names the sha as part of the form; the model makes it optional). */
 export function branchAsk(branch: string, headSha: string | null): BranchAskBody {
   return { branch, state: "merged", head_sha: headSha };
+}
+
+/** The skills create door's ask: `SkillCreateAsk`'s two fields, exactly. The
+ *  content is the textarea's text whole — the layer never cuts it, and the
+ *  service's own rules (the role gate, the duplicate `CONFLICT`) answer. */
+export function skillCreateAsk(name: string, content: string): SkillCreateAskBody {
+  return { name, content };
+}
+
+/** The skills update door's ask: `SkillUpdateAsk`'s one field, exactly — the
+ *  editor's new content, the name already in the path. */
+export function skillUpdateAsk(content: string): SkillUpdateAskBody {
+  return { content };
 }
 
 // ---------------------------------------------------------------------------
@@ -132,6 +161,16 @@ export interface BranchBody {
   head_sha: string | null;
 }
 
+/** What both skill write doors answer (KBN-87): the landed row's compact body
+ *  — `name`, the incremented `version`, and the `sha` of the content that
+ *  landed, the value the page's read re-answers and the wrapper's sync
+ *  compares by (docs/05 duty 2, KBN-88's cross-reference leg). */
+export interface SkillWriteBody {
+  name: string;
+  version: number;
+  sha: string;
+}
+
 /** The split editor's values: the four required ask fields plus the
  *  acceptance items the editor's lines became (ids auto-numbered, the
  *  reading recorded on the card — the service validates the shape and
@@ -145,14 +184,21 @@ export interface SubtaskEditorValues {
 }
 
 // ---------------------------------------------------------------------------
-// The calls. One POST helper so no door softens a refusal into a generic
-// failure: a non-ok answer is `refusalFrom`'s `BoardRefusal`, the service's
-// own code and message and `legal` set unchanged (docs/06).
+// The calls. One method-aware door helper so no door softens a refusal into a
+// generic failure: a non-ok answer is `refusalFrom`'s `BoardRefusal`, the
+// service's own code and message and `legal` set unchanged (docs/06). Every
+// door above is a POST; the skills update door is a PUT (KBN-88) — the
+// helpers below are thin per-method spellings of the one body-building path.
 // ---------------------------------------------------------------------------
 
-async function postDoor<T>(path: string, body: unknown, token: string): Promise<T> {
+async function doorCall<T>(
+  method: string,
+  path: string,
+  body: unknown,
+  token: string,
+): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-  const init: RequestInit = { method: "POST", headers };
+  const init: RequestInit = { method, headers };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
@@ -162,6 +208,14 @@ async function postDoor<T>(path: string, body: unknown, token: string): Promise<
     throw await refusalFrom(response);
   }
   return (await response.json()) as T;
+}
+
+async function postDoor<T>(path: string, body: unknown, token: string): Promise<T> {
+  return doorCall<T>("POST", path, body, token);
+}
+
+async function putDoor<T>(path: string, body: unknown, token: string): Promise<T> {
+  return doorCall<T>("PUT", path, body, token);
 }
 
 /** The drag between columns (docs/08 Board): `move_stage` at the human door.
@@ -222,6 +276,39 @@ export async function reportBranch(
   return postDoor<BranchBody>(
     `/cards/${encodeURIComponent(key)}/branches`,
     branchAsk(branch, headSha),
+    token,
+  );
+}
+
+/** The skills library's create (docs/08 Skills, KBN-87's door): the Skills
+ *  page's create form. The role gate, the duplicate `CONFLICT` and version 1
+ *  are the service's — a refusal rides through `describeRefusal` unchanged. */
+export async function createSkill(
+  project: string,
+  name: string,
+  content: string,
+  token: string,
+): Promise<SkillWriteBody> {
+  return postDoor<SkillWriteBody>(
+    `/projects/${encodeURIComponent(project)}/skills`,
+    skillCreateAsk(name, content),
+    token,
+  );
+}
+
+/** The skills library's update (docs/08 Skills, KBN-87's door): the editor's
+ *  save. PUT — the one write door that is not a POST, which is why the door
+ *  helper is method-aware (KBN-88). The version increment and the sha of the
+ *  new content are the service's; the answer is what landed. */
+export async function updateSkill(
+  project: string,
+  name: string,
+  content: string,
+  token: string,
+): Promise<SkillWriteBody> {
+  return putDoor<SkillWriteBody>(
+    `/projects/${encodeURIComponent(project)}/skills/${encodeURIComponent(name)}`,
+    skillUpdateAsk(content),
     token,
   );
 }
