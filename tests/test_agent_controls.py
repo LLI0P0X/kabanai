@@ -62,6 +62,14 @@ The recorded readings the legs rest on (each named in the card comment):
 * **the target check**: the agents family addresses agents — a human target
   answers `UNKNOWN_ACTOR`, never a silent rotation of the human's own token.
 
+Review round 1 (owner) added the leg the suite was blind to: the expiry half
+of `live_tokens_for`'s liveness read. An expired token is not live — picture
+4's recorded count says "one token.revoked per revoked **live** token", and
+the read's own docstring says the same — so rotation must not revoke one and
+must not stamp its `revoked_at`. The owner's mutation of that clause (leaving
+`if hit.revoked_at is None`) kept the full suite green; the pin below goes
+red under it.
+
 The proof shape is `tests/test_skills.py`'s: a walked board the test builds
 (conftest's `board` — a real temp file at alembic head), REST legs through
 `TestClient` over its own server instance, MCP legs over the door's own wire
@@ -77,6 +85,7 @@ from kabanai.core.db import readonly
 from kabanai.events.bus import feed
 from kabanai.main import REFUSAL_STATUS, create_app
 from kabanai.mcp import Door
+from kabanai.modules.actors.repo import find_token
 from kabanai.modules.actors.service import actor as actor_of
 from kabanai.modules.projects.service import find_project
 from mcp import Client
@@ -487,6 +496,78 @@ def test_rotation_replaces_the_token_and_answers_the_raw_once(board, call) -> No
     assert len(issued) == 3, f"two kaban mints plus the rotation's issue: {issued}"
     assert issued[-1].payload["scopes"] == [f"project:{kaban_id}"], issued[-1]
     assert issued[-1].payload["expires_at"] is None, issued[-1]
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 (owner, finding 2): the expiry half of the liveness read
+# ---------------------------------------------------------------------------
+
+
+def test_rotation_never_revokes_an_expired_token(board, call) -> None:
+    """The expiry half of `live_tokens_for`'s liveness read, pinned: an
+    EXPIRED token is not live, so rotation neither revokes it nor stamps its
+    `revoked_at` — picture 4's recorded count ("one token.revoked per revoked
+    LIVE token") and the read's own docstring both say it. The owner's
+    mutation (dropping the expiry guard, leaving `if hit.revoked_at is None`)
+    left the suite green; this leg goes red under it — the revocation delta
+    becomes 2 and the expired row gets stamped.
+
+    The leg mints an expired token beside the live one (`--expires-min -1`:
+    `issue_token` computes `plus_minutes(now, -1)`, so the row is born
+    expired), rotates through the owner door, and reads back three ways: the
+    event count (exactly ONE `token.revoked`), the column fact (the expired
+    row's `revoked_at` still NULL, read through the module's own `find_token`
+    — the raw keys the row by hash), and the door (the expired bearer answers
+    `UNKNOWN_TOKEN` "expired at", never "was revoked" — `authenticate`
+    checks revocation BEFORE expiry, so the message is the proof the row was
+    never stamped; REST /whoami carries the service's code, the MCP door's
+    verifier would answer the SDK's 401 for the unmappable bearer)."""
+
+    tokens = _walk(call)
+    worker_id = _actor_id("worker")
+    live = tokens["worker"]
+    code, body, err = call(
+        ["token", "issue", "--project", "kaban", "--actor", "worker", "--expires-min", "-1"]
+    )
+    assert code == 0, f"the board refused to mint the expired token: {err}"
+    expired_raw = str(body["token"])
+
+    with served() as client:
+        rotated = client.post(
+            f"/projects/kaban/agents/{worker_id}/rotate-token",
+            headers=bearer(tokens["llipox"]),
+        )
+    assert rotated.status_code == 200, rotated.text
+    new_raw = str(rotated.json()["token"])
+
+    # Exactly ONE revocation: the live token. The expired one is not live.
+    revoked = _events("token.revoked", actor_id=worker_id)
+    assert len(revoked) == 1, f"the expired token was revoked too: {revoked}"
+
+    # The live bearer is dead and the new one authenticates.
+    with served() as client:
+        dead = client.get("/whoami", headers=bearer(live))
+    assert dead.json()["error"]["code"] == "UNKNOWN_TOKEN", dead.text
+    assert _call(new_raw, "whoami", {})["name"] == "worker"
+
+    # The expired token's `revoked_at` stays NULL — the column fact.
+    async def stamped() -> str | None:
+        async with readonly() as conn:
+            row = await find_token(conn, expired_raw)
+        assert row is not None, "the expired token's row vanished"
+        return row.revoked_at
+
+    assert asyncio.run(stamped()) is None, "rotation stamped the expired token"
+
+    # And at the door: "expired at", never "was revoked" — the revoked
+    # check runs first in `authenticate`, so the message proves the row was
+    # never stamped.
+    with served() as client:
+        refused = client.get("/whoami", headers=bearer(expired_raw))
+    assert refused.status_code == REFUSAL_STATUS, refused.text
+    payload = refused.json()["error"]
+    assert payload["code"] == "UNKNOWN_TOKEN", payload
+    assert "expired at" in payload["message"], payload
 
 
 async def _async_project_id(name: str) -> str:
