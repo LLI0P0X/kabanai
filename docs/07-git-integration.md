@@ -59,6 +59,68 @@ runner wrapper once it exists (05-runner):
 `done`-verification and merge-order checks read the ledger. Optional
 git-host webhooks (10-candidates) reconcile reporting gaps later.
 
+## The git-host receive hook — kaban/* as a boundary
+
+The ACL bullet above (07-layout) names the mechanism — "receive hook: agent
+accounts push only `kaban/*`" — and docs/09's Security stance states the same
+boundary from the other side: `main` accepts pushes only from merge-capable
+accounts (09-security). This section shapes what those two sentences name — the
+hook's contract, the config it reads, and how an administrator installs it. The
+board server runs no git (07-layout), so the hook is a **repository-side
+artifact**, never server code: nothing under `backend/` executes it or spawns
+git, and `tests/test_no_git.py` — the structural guard that reads the shipped
+package — stays green because the artifact is not a `backend/` module. It ships
+under `deploy/receive-hook/`, a top-level directory marking it a git-host-side
+artifact, distinct from the repository's own hooks and from `backend/`.
+
+The artifact is two files:
+
+- `deploy/receive-hook/pre-receive` — a `#!/bin/sh` template, installed at
+  `<bare-repo>/hooks/pre-receive` on the git host;
+- `deploy/receive-hook/accounts.conf` — the account → capability mapping the
+  hook reads.
+
+**Contract.** A `pre-receive` hook reads the pushed refs from stdin, one
+`<old> <new> <refname>` line per ref, and answers by exit code: `0` accepts the
+push, non-zero refuses it, with the named message on stderr (git surfaces it to
+the pusher as `remote: …`). A push is refused if **any** ref breaks a rule. Per
+pushed ref the hook enforces the two boundaries docs/07 and 09-security name:
+
+1. an `agent` account may push only refs under `kaban/` (07-layout); a ref
+   outside it is refused — `main` included, since `main` lies outside `kaban/`;
+2. `main` accepts pushes only from `merge` accounts (09-security). A `merge`
+   (merge-capable) account is unrestricted: it may push `main`, `kaban/*` and
+   any other ref.
+
+The hook is the **account-level ACL layer**; the `request_merge` grant
+(07-merging) is the board-side authorization above it, and the hook does not
+check grants — only each account's push boundary. An unknown or missing account
+is refused, never silently allowed.
+
+**Account identity.** git does not hand a `pre-receive` hook the pushing
+account — it arrives from the host's authentication (SSH key / HTTP credential),
+exposed host-specifically. The hook reads it from `KABANAI_GIT_ACCOUNT`, the
+variable the git-host administrator wires the host to export, and looks the
+account up in the config. On a local `file://` push the pushing process's
+environment reaches the hook through git → receive-pack, so the export arrives;
+`tests/test_receive_hook.py` walks a real bare origin that way.
+
+**Config.** `accounts.conf` is DATA the hook reads; the script names no account
+of its own. One `<account>=<capability>` per line, `#` comments and blank lines
+ignored; the capability is `agent` (restricted to `kaban/*`) or `merge`
+(merge-capable — a maintainer or owner human, or an L2+ agent (07-merging)).
+The mapping mirrors the board's permission matrix (07-layout): L2+ agents and
+maintainer/owner humans are `merge`, every other account is `agent`. The hook
+finds the config beside itself by default, or at the path `KABANAI_ACCOUNTS_CONF`
+names.
+
+**Install.** The administrator copies the pair to the git host and installs the
+hook at `<bare-repo>/hooks/pre-receive` (executable), with `accounts.conf`
+beside it or named by `KABANAI_ACCOUNTS_CONF`, then maps the project's git-host
+accounts. A fresh install denies every push until accounts are mapped — the
+secure default. This is the receive hook the ACL bullet names as installed at
+M4, 10.
+
 ## MVP trust model (runner-less, until the wrapper exists)
 
 The agent drives git itself — branch, push, and the merge — from its own
