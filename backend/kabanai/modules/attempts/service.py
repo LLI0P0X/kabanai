@@ -44,6 +44,7 @@ from ...core.errors import (
 from ...core.limits import has_room, require_room, require_tokens
 from ...core.locks import guard
 from ...events.bus import feed, publish
+from ..actors.repo import find_agent
 from ..actors.service import (
     actor as actor_of,
 )
@@ -1027,6 +1028,15 @@ async def next_task(
             f"the requested domains {sorted(domains)} are outside the actor's {sorted(held)}",
             details={"project": project.name, "level": level, "requested": sorted(domains)},
         )
+    # The pause exclusion (docs/08 Agents: "pause (excluded from `next_task`)";
+    # KBN-91): a paused actor is not offered a card — the capacity-filter shape
+    # below, the plain `NO_TASK` an empty queue answers, never a refusal of the
+    # queue caller. The exclusion bites where the runner loop polls (`next_task`);
+    # the manual variant `claim_task` names its card and the docs name no
+    # exclusion there — the card's recorded narrower reading. Humans carry no
+    # agents row (`find_agent` is None), so the filter never fires for them.
+    agent = await find_agent(conn, actor_id=actor_id)
+    paused = agent is not None and agent.status == "paused"
     # Capacity filters the offer rather than refusing it (docs/05-pickup): an agent at its
     # cap sees an empty queue, and so answers the same `NO_TASK` an empty queue answers —
     # the refusal below, not `BUDGET`. A human has no worker-side cap (`lease_cap is None`),
@@ -1034,7 +1044,8 @@ async def next_task(
     held_leases, lease_cap = await _live_leases(conn, actor_id=actor_id)
     rows = (
         await pickable(conn, project_id=project.id, level=level, domains=allowed or None)
-        if lease_cap is None or has_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap)
+        if not paused
+        and (lease_cap is None or has_room(ACTOR_LEASES_SUBJECT, held_leases, lease_cap))
         else []
     )
     if not rows:

@@ -24,9 +24,11 @@ from ...core.config import resolve_system_settings
 from ...core.dtime import expired, now_text, plus_minutes
 from ...core.errors import (
     CONFLICT,
+    ILLEGAL_MOVE,
     ROLE_REQUIRED,
     SCOPE_DENIED,
     UNKNOWN_ACTOR,
+    UNKNOWN_CARD,
     UNKNOWN_TOKEN,
     reject,
 )
@@ -40,6 +42,7 @@ from ...core.tokens import (
 )
 from ...events.bus import publish
 from ..attempts.repo import live_for
+from ..cards.repo import find as find_card_row
 from .events import MODULE
 from .models import (
     ACTOR_KINDS,
@@ -62,6 +65,7 @@ from .repo import (
     insert_member,
     insert_token,
     list_members,
+    live_tokens_for,
     revoke_token,
     touch_agent,
 )
@@ -347,8 +351,9 @@ async def registry(conn, *, project_id: str) -> list[dict[str, Any]]:
 
     * `status` — the closed set docs/03 declares (`idle|working|paused|
       offline`), rendered as it stands. This build's writers are measured:
-      claim sets `working`, a close with no remaining live lease sets `idle`
-      and the sweep `offline`; `paused` has no writer until M4's pause.
+      claim sets `working`, a close with no remaining live lease sets `idle`,
+      the sweep `offline`, and the agent controls (KBN-91) set `paused`
+      through the pause door and `idle` through its resume.
     * `level` — the effective level through `level_of`, the override read
       (`project_members.level` when set, else `agents.level`): the level the
       agent holds **in this project**, docs/05's override, rendered through
@@ -484,3 +489,203 @@ async def set_status(conn, *, project_id: str, actor_id: str, status: str) -> Ag
             "last_seen_at": agent.last_seen_at,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Agent controls (KBN-91): the Agents page's human acts (docs/08 Agents —
+# "Actions: pause (excluded from `next_task`), rotate token").
+# ---------------------------------------------------------------------------
+
+#: The roles the Agents page's supervision acts gate to. The skills library's
+#: `WRITE_ROLES` precedent (KBN-87): an act that changes agent behavior is a
+#: configuration act, and docs/05's role table gives `member` only card work
+#: ("claim cards, move own cards, comment") and `viewer` read-only — pause
+#: belongs to neither. Pause and resume are the supervision half of the family;
+#: rotation gates to the owner power docs/05 names (`rotate_token`).
+CONTROL_ROLES = frozenset({"owner", "maintainer"})
+
+
+async def _supervisor(conn, *, project_id: str, caller_id: str, act: str) -> None:
+    """The gate pause and resume pass: a human holding owner or maintainer.
+
+    Two gates, in this order. The KIND gate — the card's named reading ("a
+    non-human caller is refused", the request_merge human-only precedent: an
+    agent asked a human-only act answers `ROLE_REQUIRED`) — runs first, because
+    it is the more precise fact: an agent registered with an owner membership
+    role (registration takes any role of `MEMBER_ROLES`) passes the ROLE gate
+    below, and the KIND gate is what keeps it out. The ROLE gate is the filing's
+    narrower reading of the two it put on the table (the skills `WRITE_ROLES`
+    precedent over the human-supervision reading): a supervision act that
+    changes agent behavior is a configuration act.
+    """
+
+    who = await actor(conn, caller_id)
+    if who.kind != "human":
+        raise reject(
+            ROLE_REQUIRED,
+            f"{act} is a human act; {who.name} is an agent",
+            details={"kind": who.kind},
+        )
+    role = await role_of(conn, project_id=project_id, actor_id=caller_id)
+    if role not in CONTROL_ROLES:
+        raise reject(
+            ROLE_REQUIRED,
+            f"{act} needs one of roles {sorted(CONTROL_ROLES)} on this project",
+            legal=sorted(CONTROL_ROLES),
+            details={"role": role},
+        )
+
+
+async def pause_agent(conn, *, project_id: str, caller_id: str, actor_id: str) -> AgentRow:
+    """Pause: the status moves to `paused`, composed on `set_status` — the
+    audited writer the registered `agent.status_changed` event rides, and whose
+    no-op semantics are the established answer: pausing an already-paused agent
+    lands nothing and answers the unchanged status, not a refusal (the card's
+    reading names the refused callers — the live-lease holder, the non-human,
+    the non-paused resume — and the no-op write is none of them).
+
+    The live-lease guard is the card's recorded narrower reading: "mid-attempt
+    control is the lease lifecycle (expiry, release), not pause". An agent
+    holding a live lease is refused `CONFLICT` — the write collides with state
+    already recorded, the lease row — and the details name the card each lease
+    holds and its expiry, the facts the caller acts on (finish or release the
+    lease, then pause). The guard reads `live_for` inside the door's write
+    transaction (`BEGIN IMMEDIATE`), so the read cannot be matched by another
+    process's claim: the claim's own rule, docs/09-enforcement.
+
+    The target check runs before the guard: a target with no `agents` row
+    answers `UNKNOWN_ACTOR` "only agents carry a status" — the fact `set_status`
+    itself states — so a human target never meets the lease guard over the
+    human lease the escalation layer holds.
+    """
+
+    await _supervisor(conn, project_id=project_id, caller_id=caller_id, act="pausing an agent")
+    agent = await find_agent(conn, actor_id)
+    if agent is None:
+        raise reject(UNKNOWN_ACTOR, "only agents carry a status")
+    leases = await live_for(conn, actor_id=actor_id)
+    if leases:
+        holder = await actor(conn, actor_id)
+        entries: list[dict[str, Any]] = []
+        for lease in leases:
+            card = await find_card_row(conn, lease.card_id)
+            if card is None:
+                # Unreachable under the FK (a lease names a card that exists);
+                # the honest answer to a dangling name is the id-naming code,
+                # never a silent fall back to the id in the details.
+                raise reject(
+                    UNKNOWN_CARD,
+                    f"the live lease names card {lease.card_id}, which no card answers",
+                    details={"card": lease.card_id},
+                )
+            entries.append(
+                {"card": card.key, "lease_expires_at": lease.lease_expires_at}
+            )
+        raise reject(
+            CONFLICT,
+            f"{holder.name} holds a live lease "
+            f"({', '.join(entry['card'] for entry in entries)}); "
+            "pause refuses mid-attempt control — the lease lifecycle "
+            "(expiry or release) settles it first",
+            details={"leases": entries},
+        )
+    return await set_status(conn, project_id=project_id, actor_id=actor_id, status="paused")
+
+
+async def resume_agent(conn, *, project_id: str, caller_id: str, actor_id: str) -> AgentRow:
+    """Resume: the status returns to `idle` (the card's recorded reading), the
+    same gate and the same target check as pause, and the write is `set_status`
+    itself — the registered event rides it.
+
+    A non-paused agent is refused `ILLEGAL_MOVE` — the move-shaped reading of
+    the filing's two: the act names its required prior state (`paused`) and the
+    agent stands in another, the claim gate's shape ("only a `ready` card may
+    be claimed; {key} is in {stage}"). The details carry the current status —
+    the fact the caller acts on: the agent is `working` (the work settles),
+    `idle` (nothing to resume) or `offline`. The live-lease pause refuses
+    `CONFLICT` because its collision is with a *separate* recorded row (the
+    lease); this refusal collides with the status column itself, the act's own
+    precondition.
+    """
+
+    await _supervisor(conn, project_id=project_id, caller_id=caller_id, act="resuming an agent")
+    agent = await find_agent(conn, actor_id)
+    if agent is None:
+        raise reject(UNKNOWN_ACTOR, "only agents carry a status")
+    if agent.status != "paused":
+        holder = await actor(conn, actor_id)
+        raise reject(
+            ILLEGAL_MOVE,
+            f"only a paused agent may be resumed; {holder.name} is {agent.status}",
+            details={"status": agent.status},
+        )
+    return await set_status(conn, project_id=project_id, actor_id=actor_id, status="idle")
+
+
+async def rotate_token(
+    conn, *, project_id: str, caller_id: str, actor_id: str
+) -> tuple[TokenRow, str]:
+    """Rotate: the agent's live tokens in the project are revoked and one new
+    token is issued — in the caller's one transaction (docs/09-security: agent
+    tokens are "rotatable from the UI"; docs/05: "rotation means issuing a new
+    one and revoking the old"). A refused rotation lands nothing: the gate runs
+    before any write, and the door's transaction rolls the whole act back.
+
+    The gate is the owner power docs/05 names — `owner` holds "token issuance" —
+    recorded by `issue_token`'s own docstring, not an invention. The KIND gate
+    is not built here: the card names the owner power for rotation, and roles
+    are assigned by the server (docs/05), so an agent registered with an owner
+    membership role is a registration fact the door does not second-guess.
+
+    The recorded readings this composes (KBN-91):
+
+    * **the revocation scope** — the agent's live tokens whose scopes carry
+      `project:<project_id>`: a token scoped to another project is not this
+      project's token, and revoking it would overreach. The liveness half (not
+      revoked, not expired) is `live_tokens_for`'s read; the scope membership
+      is this rule, parsed the way `authenticate` parses it.
+    * **the event count** — one `token.revoked` per revoked live token, the
+      shape `revoke` already answers per call: the event row is the feed copy
+      of each revocation fact, and the fact lives in the `revoked_at` column
+      of each row. The registered payload `{actor_id}` carries no token id
+      either way. The one `token.issued` rides with the new token, from
+      `issue_token` itself.
+    * **the new token** — issued by `issue_token` with its established defaults:
+      the issuing project's scope (docs/06 amendment: issuing implies
+      `project:<project_id>`), no expiry, and no inheritance of the revoked
+      tokens' extra scopes — the card names "one new token", and the CLI's
+      `token issue` stays the path for a scoped mint.
+    * **the raw value** — exists only in the returned pair, the established
+      shape; the old bearer answers `UNKNOWN_TOKEN` through `authenticate`'s
+      existing revoked-token mechanism, nothing new here.
+    """
+
+    role = await role_of(conn, project_id=project_id, actor_id=caller_id)
+    if role != "owner":
+        raise reject(
+            ROLE_REQUIRED,
+            "token issuance is an owner power (docs/05); rotation needs it on this project",
+            legal=["owner"],
+            details={"role": role},
+        )
+    agent = await find_agent(conn, actor_id)
+    if agent is None:
+        holder = await actor(conn, actor_id)
+        raise reject(
+            UNKNOWN_ACTOR,
+            f"{holder.name} is not an agent; the agents family rotates agents' tokens",
+        )
+    scope = project_scope(project_id)
+    for token in await live_tokens_for(conn, actor_id=actor_id):
+        if scope not in json.loads(token.project_scopes):
+            continue  # scoped to another project: not this project's token to revoke
+        await revoke_token(conn, token.id)
+        await publish(
+            conn,
+            module=MODULE,
+            type="token.revoked",
+            project_id=project_id,
+            actor_id=actor_id,
+            payload={"actor_id": actor_id},
+        )
+    return await issue_token(conn, project_id=project_id, actor_ref=actor_id, scopes=[])

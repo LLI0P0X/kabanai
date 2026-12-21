@@ -47,7 +47,28 @@ call, the sibling responding with the tool's field set
 `GET /projects/{ref}/agents`' shape), the one field-set builder
 (`skills.service.public_fields`, KBN-54's rule) forwarding both — one library
 reads identically at both doors. This doc still names no skill write verb: the
-writes stay the two human doors above. The bearer is the
+writes stay the two human doors above. **M4 amendment
+(KBN-91):** the Agents page's human actions joined the surface — three doors
+in the actors router, the module owning both tables the acts touch (`agents`,
+`api_tokens`): `POST /projects/{ref}/agents/{actor_id}/pause` and
+`POST /projects/{ref}/agents/{actor_id}/resume` (docs/08 Agents: "pause
+(excluded from `next_task`)"; resume is its inverse — the status returns to
+`idle`) and `POST /projects/{ref}/agents/{actor_id}/rotate-token`
+(docs/09-security: agent tokens are "rotatable from the UI"). The bearer
+authenticates the same way, scoped by the project. Pause and resume gate to a
+human holding owner or maintainer — the skills `WRITE_ROLES` precedent for an
+act that changes agent behavior — pause refuses an agent holding a live lease
+`CONFLICT` naming the card (mid-attempt control is the lease lifecycle, not
+pause) and resume refuses a non-paused agent `ILLEGAL_MOVE` naming the status;
+the status write composes on `set_status`, so the registered
+`agent.status_changed` event rides it. Rotation gates to the owner power
+docs/05 names ("token issuance") and, in one transaction, revokes the agent's
+live tokens in the project and issues one new one, answering the raw value
+once in the established `token issue` shape `{token, id, scopes}`; the old
+bearer answers `UNKNOWN_TOKEN` through `authenticate`'s existing mechanism.
+This doc still names no MCP verb for these acts: they stay human-side REST
+doors only. The paused agent's exclusion from `next_task` is the pickup
+algorithm's answer (05-pickup), not a door's. The bearer is the
 human's own API token — the UI runs behind token auth without login, a
 single-user deployment being a first-class supported mode (08-auth). A door
 holds no rule of its own: it authenticates through the same `authenticate`

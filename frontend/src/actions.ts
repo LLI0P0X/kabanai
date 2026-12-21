@@ -4,7 +4,10 @@
 // report behind the mark-merged form — plus the skills library's two write
 // doors (KBN-87's, reached from the Skills page, KBN-88): the create form's
 // POST and the editor's PUT save, the one write door that is not a POST
-// (which is why the door helper below is method-aware).
+// (which is why the door helper below is method-aware) — plus the Agents
+// page's three human doors (KBN-91's, docs/08 Agents: "pause (excluded from
+// `next_task`), rotate token"): pause, resume and rotate-token, all POST,
+// bodyless — the ask is the path and the bearer.
 //
 // The page holds no rule of its own (docs/09 boundary, docs/06 "Two doors,
 // one service layer"): every call produces exactly the door's ask body — the
@@ -171,6 +174,25 @@ export interface SkillWriteBody {
   sha: string;
 }
 
+/** What the pause and resume doors answer (KBN-91): the addressed agent's
+ *  landed status — `actor_id`, the identity the registry row carries, and
+ *  `status`, the value that landed (`paused` or `idle`). */
+export interface AgentStatusBody {
+  actor_id: string;
+  status: string;
+}
+
+/** What the rotate-token door answers (KBN-91): the established `token issue`
+ *  shape — the raw value answered **once** (docs/09-security: agent tokens are
+ *  "rotatable from the UI"; the raw exists only in this answer, the old bearer
+ *  answers `UNKNOWN_TOKEN` from here on), plus the new row's `id` and the
+ *  `scopes` the new bearer carries. */
+export interface RotateTokenBody {
+  token: string;
+  id: string;
+  scopes: string[];
+}
+
 /** The split editor's values: the four required ask fields plus the
  *  acceptance items the editor's lines became (ids auto-numbered, the
  *  reading recorded on the card — the service validates the shape and
@@ -309,6 +331,54 @@ export async function updateSkill(
   return putDoor<SkillWriteBody>(
     `/projects/${encodeURIComponent(project)}/skills/${encodeURIComponent(name)}`,
     skillUpdateAsk(content),
+    token,
+  );
+}
+
+/** The Agents page's pause (docs/08 Agents: "pause (excluded from
+ *  `next_task`)", KBN-91's door): bodyless — the ask is the path and the
+ *  bearer. The KIND and role gates, the live-lease guard and the status write
+ *  are the service's; a refusal (`ROLE_REQUIRED`, `CONFLICT`) rides through
+ *  `describeRefusal` unchanged. */
+export async function pauseAgent(
+  project: string,
+  actorId: string,
+  token: string,
+): Promise<AgentStatusBody> {
+  return postDoor<AgentStatusBody>(
+    `/projects/${encodeURIComponent(project)}/agents/${encodeURIComponent(actorId)}/pause`,
+    undefined,
+    token,
+  );
+}
+
+/** The Agents page's resume — pause's inverse (the status returns to `idle`,
+ *  KBN-91): the same bodyless shape; the non-paused refusal (`ILLEGAL_MOVE`)
+ *  is the service's and renders unchanged. */
+export async function resumeAgent(
+  project: string,
+  actorId: string,
+  token: string,
+): Promise<AgentStatusBody> {
+  return postDoor<AgentStatusBody>(
+    `/projects/${encodeURIComponent(project)}/agents/${encodeURIComponent(actorId)}/resume`,
+    undefined,
+    token,
+  );
+}
+
+/** The Agents page's rotate token (docs/08 Agents, docs/09-security,
+ *  KBN-91's door): bodyless; the owner power, the revocations and the new
+ *  issue are the service's, in one transaction. The answer carries the raw
+ *  value once — the page renders it once and holds it nowhere else. */
+export async function rotateToken(
+  project: string,
+  actorId: string,
+  token: string,
+): Promise<RotateTokenBody> {
+  return postDoor<RotateTokenBody>(
+    `/projects/${encodeURIComponent(project)}/agents/${encodeURIComponent(actorId)}/rotate-token`,
+    undefined,
     token,
   );
 }

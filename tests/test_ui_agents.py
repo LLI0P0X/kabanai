@@ -1,4 +1,5 @@
-"""KBN-86's proof shape: the Agents page's two reads and the no-action rule.
+"""KBN-86's proof shape: the Agents page's two reads; the no-action rule it
+carried was replaced by KBN-91's controls pin (named where it stands).
 
 The card's three acceptance items, and what proves each here (the filing's
 pictures 1-9 are the measurements this file starts from; no JS test framework
@@ -25,11 +26,17 @@ forms):
   `failures_at_level` attribution shape keyed by actor. The damaged-column leg
   proves the recorded usage scan: one row whose `usage` will not parse refuses
   the whole read `MALFORMED_COLUMN`, never a partial sum.
-* **the-page-renders-no-m4-action** — the page renders no action the milestone
-  does not name. Pause and token rotation are M4 (docs/10) and the deferral is
-  recorded in a card comment; what pytest carries is the provable half — every
-  fetch the page and its read module make is a GET, the page holds no door of
-  its own, and no write verb rides the agents' reads.
+* **the-page-drives-it** — KBN-91 replaced this file's M3-era pin. What KBN-86
+  carried ("the-page-renders-no-m4-action": every fetch the page and its read
+  module make is a GET, the page holds no door of its own) recorded the M3
+  state honestly — pause and token rotation were deferred to M4 (docs/10) and
+  the deferral was recorded in a card comment. KBN-91 landed the acts, so the
+  pin is replaced by the door pin below: the page renders the actions
+  docs/08's Agents section names, every write rides actions.ts (the only
+  write-issuing module) through the three doors KBN-91 built, and the
+  backend's OpenAPI table owns exactly those three POST routes. What still
+  holds from the old pin: the page module holds no `fetch` of its own, and
+  api.ts carries no write verb — the writes ride the action layer.
 
 The recorded readings the legs below rest on (each named in a card comment):
 
@@ -574,7 +581,7 @@ def test_the_agents_reads_authenticate_the_bearer_scoped_by_the_project(played, 
 
 
 # ---------------------------------------------------------------------------
-# Source pins (the KBN-81/82/84/85 pattern): routes, no door, no M4 action
+# Source pins (the KBN-81/82/84/85 pattern): routes, no door, the controls
 # ---------------------------------------------------------------------------
 
 
@@ -610,29 +617,57 @@ def test_the_page_reads_the_registry_and_stats_routes() -> None:
     )
 
 
-def test_the_agents_page_holds_no_door_and_renders_no_m4_action() -> None:
-    """the-page-renders-no-m4-action, the provable half: the page renders no
-    action the milestone does not name. Pause and token rotation are M4
-    (docs/10) and the deferral is recorded in a card comment; what pytest
-    carries is the fact the source can hold — every fetch the agents page and
-    its read module make is a GET (the KBN-84 no-write-door pattern), the page
-    module holds no `fetch` of its own (the KBN-85 no-door pattern), and no
-    write verb rides the agents' reads. An action the milestone did name would
-    be a write door, and this pin goes red over one."""
+def test_the_agents_page_drives_the_controls_docs08_names() -> None:
+    """the-page-drives-it (KBN-91's acceptance 4, the provable half), the door
+    pin that REPLACES KBN-86's no-M4-action pin — which recorded the M3 state
+    honestly (pause and token rotation were deferred to M4, docs/10, and the
+    deferral was recorded in a card comment); the replacement is the card's,
+    named in the commit body. What the new state holds, as fact the source can
+    carry: the page renders the actions docs/08's Agents section names — the
+    three action helpers are imported and called, so an act the page dropped
+    fails the pin; the action layer spells the three door paths KBN-91 built;
+    the backend's own OpenAPI route table owns exactly those three POST routes
+    (the registry pin's route leg — the working authority, the KBN-85
+    picture). What still holds from the old pin: the page module holds no
+    `fetch` of its own (the KBN-85 no-door pattern) and api.ts carries no
+    write verb — the writes ride actions.ts, the only write-issuing module."""
 
     agents = (FRONTEND / "src" / "Agents.tsx").read_text(encoding="utf-8")
+    actions = (FRONTEND / "src" / "actions.ts").read_text(encoding="utf-8")
     api = (FRONTEND / "src" / "api.ts").read_text(encoding="utf-8")
-    # The page module holds no door of its own: every read rides `api.ts`.
+    # The page module holds no door of its own: every read and every write
+    # rides the layer modules (the KBN-85 no-door pattern, unchanged).
     assert "fetch(" not in agents, (
         "frontend/src/Agents.tsx grew a fetch of its own — the page calls the "
-        "reads through the layer modules, it holds no door of its own"
+        "doors through the layer modules, it holds no door of its own"
     )
-    # No write door behind the page: neither the page nor the read module it
-    # calls specifies a write HTTP method — every fetch is a GET.
+    # The page drives the acts docs/08 names: pause, resume, rotate token —
+    # each action helper is called from the page, so dropping an act fails.
+    for fn in ("pauseAgent", "resumeAgent", "rotateToken"):
+        assert re.search(rf"\b{fn}\(", agents), (
+            f"frontend/src/Agents.tsx no longer drives {fn} — docs/08's Agents "
+            "section names the actions the page renders (KBN-91)"
+        )
+    # The action layer spells the three door paths the KBN-91 routers own.
+    for door in ("pause", "resume", "rotate-token"):
+        pattern = r"/agents/\$\{[^}]+\}/" + door + r"\b"
+        assert re.search(pattern, actions), (
+            f"frontend/src/actions.ts no longer reads the agents {door} door "
+            "(KBN-91's, docs/08 Agents)"
+        )
+    # api.ts stays read-only: the writes ride the action layer, the reads
+    # stay reads (the KBN-84 no-write-door pattern, on the read module).
     write_door = re.compile(r'method:\s*["\']?(POST|PUT|PATCH|DELETE)')
-    for name, source in (("Agents.tsx", agents), ("api.ts", api)):
-        assert not write_door.search(source), (
-            f"frontend/src/{name} grew a write door behind the agents page — the "
-            "page renders no action the milestone does not name (pause and token "
-            "rotation are M4, docs/10)"
+    assert not write_door.search(api), (
+        "frontend/src/api.ts grew a write door — the agents' reads ride api.ts, "
+        "the writes ride actions.ts"
+    )
+    # The backend's own route table owns the three POST doors.
+    application, _door = create_app()
+    schema = application.openapi()
+    post_paths = {path for path, ops in schema["paths"].items() if "post" in ops}
+    for door in ("pause", "resume", "rotate-token"):
+        assert f"/projects/{{ref}}/agents/{{actor_id}}/{door}" in post_paths, (
+            f"the backend has no POST /projects/{{ref}}/agents/{{actor_id}}/{door} "
+            "door for the page to drive (KBN-91)"
         )

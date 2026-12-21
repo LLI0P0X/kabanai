@@ -3,20 +3,32 @@
 Two things are read here: who a token presents (docs/06 `whoami`) and the
 agents one project's board carries (docs/08 Agents: Registry, KBN-86 — the
 read-side extension through the service layer of the module that owns the
-`agents` table). Registering humans/agents and minting tokens are CLI and MCP
-writes — at M0/M1 the web UI has no login path of its own (docs/06 amendment),
-so this router writes nothing.
+`agents` table). The module also owns the `api_tokens` table, so the Agents
+page's three human acts ride this router too (KBN-91, docs/06's M4 amendment):
+`POST .../pause`, `POST .../resume` and `POST .../rotate-token` — the write
+doors docs/08's Agents section names. Registering humans/agents and minting
+tokens stay CLI and MCP writes; the page's acts are REST-only human doors,
+docs/06 names no MCP verb for them, and the role gates, the guards and the
+transaction are `actors.service`'s — the doors hold no rule of their own.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Header
 
-from ...core.db import readonly
+from ...core.db import readonly, transaction
 from ...core.tokens import bearer_presentation
-from ..actors.service import authenticate, present, registry
+from ..actors.service import (
+    authenticate,
+    pause_agent,
+    present,
+    registry,
+    resume_agent,
+    rotate_token,
+)
 from ..projects.service import project_id
 
 router = APIRouter(tags=["actors"])
@@ -52,3 +64,77 @@ async def agent_registry(ref: str, authorization: str = Header(...)) -> list[dic
             conn, presentation=bearer_presentation(authorization), project_id=scope
         )
         return await registry(conn, project_id=scope)
+
+
+@router.post("/projects/{ref}/agents/{actor_id}/pause")
+async def pause_agent_route(
+    ref: str, actor_id: str, authorization: str = Header(...)
+) -> dict[str, Any]:
+    """The Agents page's pause (docs/08 Agents: "pause (excluded from
+    `next_task`)", KBN-91).
+
+    The bearer authenticates through the same `authenticate` scoped by the
+    project; the act — the KIND and role gates, the live-lease guard, the
+    status write composed on `set_status` with its registered event — is
+    `actors.service.pause_agent`'s, in the one `transaction` this door opens
+    (the skills doors' shape, KBN-87): nothing of a refused pause lands, and
+    a refusal rides the app's 403 renderer with the service's own code. The
+    answer is the addressed agent's landed status: `{actor_id, status}`.
+    """
+
+    async with transaction() as conn:
+        scope = await project_id(conn, ref)
+        caller = await authenticate(
+            conn, presentation=bearer_presentation(authorization), project_id=scope
+        )
+        row = await pause_agent(
+            conn, project_id=scope, caller_id=caller.id, actor_id=actor_id
+        )
+        return {"actor_id": row.actor_id, "status": row.status}
+
+
+@router.post("/projects/{ref}/agents/{actor_id}/resume")
+async def resume_agent_route(
+    ref: str, actor_id: str, authorization: str = Header(...)
+) -> dict[str, Any]:
+    """The Agents page's resume — pause's inverse (the status returns to
+    `idle`, KBN-91). The same shape as the pause door: the bearer authenticates
+    scoped by the project, the gates and the non-paused refusal are
+    `actors.service.resume_agent`'s, the write is `set_status` in this door's
+    one transaction, and the answer is `{actor_id, status}`.
+    """
+
+    async with transaction() as conn:
+        scope = await project_id(conn, ref)
+        caller = await authenticate(
+            conn, presentation=bearer_presentation(authorization), project_id=scope
+        )
+        row = await resume_agent(
+            conn, project_id=scope, caller_id=caller.id, actor_id=actor_id
+        )
+        return {"actor_id": row.actor_id, "status": row.status}
+
+
+@router.post("/projects/{ref}/agents/{actor_id}/rotate-token")
+async def rotate_token_route(
+    ref: str, actor_id: str, authorization: str = Header(...)
+) -> dict[str, Any]:
+    """The Agents page's rotate token (docs/08 Agents, docs/09-security:
+    agent tokens are "rotatable from the UI", KBN-91).
+
+    The bearer authenticates scoped by the project; the owner-power gate, the
+    revocations and the new issue are `actors.service.rotate_token`'s, in the
+    one transaction this door opens, so a refused rotation lands nothing and a
+    landed one answers the raw value once — the established `token issue`
+    shape `{token, id, scopes}`, the two doors of issuance cannot drift.
+    """
+
+    async with transaction() as conn:
+        scope = await project_id(conn, ref)
+        caller = await authenticate(
+            conn, presentation=bearer_presentation(authorization), project_id=scope
+        )
+        row, raw = await rotate_token(
+            conn, project_id=scope, caller_id=caller.id, actor_id=actor_id
+        )
+        return {"token": raw, "id": row.id, "scopes": json.loads(row.project_scopes)}

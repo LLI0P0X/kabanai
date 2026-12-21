@@ -6,7 +6,7 @@ import json
 
 from sqlalchemy import insert, select, update
 
-from ...core.dtime import now_text
+from ...core.dtime import expired, now_text
 from ...core.tokens import hash_token
 from ...core.ulid import new_ulid
 from .models import (
@@ -223,3 +223,27 @@ async def revoke_token(conn, token_id: str) -> None:
     await conn.execute(
         update(API_TOKENS).where(API_TOKENS.c.id == token_id).values(revoked_at=now_text())
     )
+
+
+async def live_tokens_for(conn, *, actor_id: str) -> list[TokenRow]:
+    """The actor's live tokens: not revoked, not expired (KBN-91's rotation read).
+
+    The `live_for` shape beside it: the row selection is SQL, the liveness half
+    is Python (`revoked_at IS NULL`, and an expiry stamp the board's own
+    `expired` reader has not passed — the one expiry reader the board keeps,
+    `authenticate` and `live_for` beside it). Revoking MARKS a row and never
+    deletes it (docs/03), so "live" is this read's answer, not an absence.
+
+    The project half of "the agent's live tokens **in the project**" is the
+    service's rule, not this read's: `project_scopes` is a JSON TEXT column and
+    membership of `project:<id>` is parsed in Python the way `authenticate`
+    parses it — a driver-specific JSON query would be a store fact the
+    PostgreSQL deployment does not carry (docs/09 Stack).
+    """
+
+    found = await conn.execute(select(API_TOKENS).where(API_TOKENS.c.actor_id == actor_id))
+    return [
+        TokenRow(**hit._asdict())
+        for hit in found
+        if hit.revoked_at is None and not (hit.expires_at is not None and expired(hit.expires_at))
+    ]

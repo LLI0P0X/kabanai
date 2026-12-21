@@ -51,6 +51,14 @@ runner once the wrapper exists). The server selects, in this order:
    prevent starvation);
 4. return top card **and atomically create the lease** (attempt row).
 
+A **paused** agent is excluded actor-side (docs/08 Agents: "pause (excluded
+from `next_task`)"; KBN-91): its `next_task` answers `NO_TASK` like an empty
+queue does — the capacity filter's shape from step 1, never a refusal of the
+queue caller. The exclusion bites where the runner loop polls: the manual
+variant `claim_task` names its card and is not excluded (KBN-91's recorded
+narrower reading). Humans carry no `agents` row, so the exclusion never fires
+for them.
+
 `claim_task(card_key)` is the manual variant; same atomicity. The claim
 statement uses an immediate transaction + a guard (`WHERE NOT EXISTS live
 lease for card`) so two agents racing always produce exactly one winner —
