@@ -152,14 +152,16 @@ def _commit(work: Path, name: str, body: str) -> None:
     _git(["commit", "-q", "-m", f"test: {name}"], cwd=work)
 
 
-def _run_push(
-    work: Path, branch: str, account: str | None, config: Path | None
+def _run_push_refs(
+    work: Path, refs: list[str], account: str | None, config: Path | None
 ) -> tuple[int, str]:
-    """Push `branch` as `account` (`None` = no account in the environment);
-    return `(returncode, combined output)`. The account reaches the hook through
-    the environment; the config path is passed explicitly so the test names the
-    file the hook reads (`None` leaves the hook to find accounts.conf beside
-    itself, the default install shape)."""
+    """Push `refs` — one or more — as `account` (`None` = no account in the
+    environment); return `(returncode, combined output)`. The account reaches the
+    hook through the environment; the config path is passed explicitly so the test
+    names the file the hook reads (`None` leaves the hook to find accounts.conf
+    beside itself, the default install shape). A multi-ref push is ONE `git push`
+    carrying every ref, so the hook sees them all on stdin at once — the
+    all-or-nothing shape docs/07 names."""
 
     env = dict(os.environ)
     if account is None:
@@ -169,7 +171,7 @@ def _run_push(
     if config is not None:
         env["KABANAI_ACCOUNTS_CONF"] = str(config)
     proc = subprocess.run(
-        ["git", "push", "origin", branch],
+        ["git", "push", "origin", *refs],
         cwd=work,
         env=env,
         capture_output=True,
@@ -177,6 +179,14 @@ def _run_push(
         encoding="utf-8",
     )
     return proc.returncode, proc.stdout + proc.stderr
+
+
+def _run_push(
+    work: Path, branch: str, account: str | None, config: Path | None
+) -> tuple[int, str]:
+    """Push a single `branch` — the one-ref shape of `_run_push_refs`."""
+
+    return _run_push_refs(work, [branch], account, config)
 
 
 def _push_branch(
@@ -241,6 +251,46 @@ def test_a_merge_capable_account_pushing_main_is_accepted(world: World) -> None:
     assert head in remote, f"origin/main did not take the merge-capable push: {remote!r}"
 
 
+def test_a_merge_capable_account_pushing_kaban_is_accepted(world: World) -> None:
+    """docs/07 section + the hook's comment: a merge-capable account is
+    unrestricted — it may push main, kaban/* and any other ref. The suite walked
+    merge→main; this walks merge→kaban/* and asserts acceptance. (Owner review
+    round 1, finding 3.)"""
+
+    rc, out = _push_branch(world.work, "kaban/KBN-92-merge-branch", MERGE, world.config)
+    assert rc == 0, f"the merge-capable account's kaban/* push was refused: {out}"
+    remote = _git(["ls-remote", "origin", "kaban/KBN-92-merge-branch"], cwd=world.work)
+    assert remote.strip(), f"the merge account's kaban branch did not land: {remote!r}"
+
+
+def test_a_multi_ref_push_is_refused_whole_when_any_ref_breaks_a_rule(world: World) -> None:
+    """docs/07 section + the hook's comment: "a push is refused if ANY ref breaks
+    a rule". An agent smuggling a good kaban/* ref alongside an outside ref must
+    have the WHOLE push refused — the all-or-nothing ACL is what stops an agent
+    escaping kaban/* by pairing a bad ref with a good one. Every other leg here
+    pushes one ref at a time, so this is the one that proves it. (Owner review
+    round 1, finding 2 — the most security-relevant of the three.)"""
+
+    # Two branches: one under kaban/* (accepted alone), one outside (refused).
+    _git(["checkout", "-q", "-b", "kaban/KBN-92-good", "main"], cwd=world.work)
+    _commit(world.work, "kaban_KBN-92_good.md", "a good kaban ref\n")
+    _git(["checkout", "-q", "-b", "feature/smuggled", "main"], cwd=world.work)
+    _commit(world.work, "feature_smuggled.md", "an outside ref\n")
+    # ONE push carrying BOTH refs as the agent: the outside one breaks the rule,
+    # so pre-receive refuses the whole push, not just the offending ref.
+    rc, out = _run_push_refs(
+        world.work, ["kaban/KBN-92-good", "feature/smuggled"], AGENT, world.config
+    )
+    assert rc != 0, (
+        f"the multi-ref push was accepted; the all-or-nothing ACL is not enforced: {out}"
+    )
+    # The refusal is whole: the message names the offending ref, and the good
+    # kaban/* ref did not land either.
+    assert "feature/smuggled" in out, out
+    remote = _git(["ls-remote", "origin", "kaban/KBN-92-good"], cwd=world.work)
+    assert not remote.strip(), f"the good ref landed despite the whole-push refusal: {remote!r}"
+
+
 # --- acceptance 2: the mapping is config, not code ---------------------------
 
 
@@ -274,6 +324,22 @@ def test_the_capability_comes_from_the_config_not_the_script(world: World) -> No
     world.config.write_text("the-account=merge\n", encoding="utf-8")
     rc, out = _run_push(world.work, "main", "the-account", world.config)
     assert rc == 0, out
+
+
+def test_a_spaced_config_entry_is_trimmed_and_accepted(world: World) -> None:
+    """accounts.conf ("whitespace around the '=' is trimmed") and the hook's own
+    comment document that a spaced `<account> = <capability>` entry maps the
+    account. Every other config here is clean, so this is the leg that proves the
+    trimming in capability() — remove it and the spaced key stops matching
+    ("account ... is not mapped ... refusing") and this goes red. (Owner review
+    round 1, finding 1.)"""
+
+    # A config with spaces around the '=' — the trimming must normalise it.
+    world.config.write_text("kaban-agent = agent\n", encoding="utf-8")
+    rc, out = _push_branch(world.work, "kaban/KBN-92-trimmed", AGENT, world.config)
+    assert rc == 0, f"the spaced config entry was not trimmed; the push was refused: {out}"
+    remote = _git(["ls-remote", "origin", "kaban/KBN-92-trimmed"], cwd=world.work)
+    assert remote.strip(), f"the trimmed-config push did not land: {remote!r}"
 
 
 # --- acceptance 3: the server stays out --------------------------------------
