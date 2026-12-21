@@ -86,6 +86,7 @@ from .repo import (
     dead_leases,
     for_actor_in_project,
     for_card,
+    for_project,
     insert_attempt,
     live_count,
     live_for,
@@ -1343,3 +1344,147 @@ async def agent_stats(conn, *, project_id: str, actor_id: str) -> dict[str, Any]
         "cost_usd": totals["cost_usd"],
         "divergence": divergence,
     }
+
+
+def _zero_usage_totals() -> dict[str, int | float]:
+    """The three sums docs/08's Costs wording names — cost and tokens — at zero:
+    the per-agent stats' own totals dict (KBN-86), reused cut for cut.
+    `seconds` is not part of the wording and joins no cut here."""
+
+    return {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+
+
+def _usage_sums(usage: Any) -> dict[str, int | float]:
+    """One attempt's `usage` object summed into the three keys, with the
+    KBN-86 `agent_stats` precedent's edges EXACTLY (the recorded reading,
+    filing picture 2): a usage that is not a Mapping is skipped — KBN-56's
+    recorded edge for attempts columns, the scan collects no wrong-kind value,
+    so it adds nothing; a bool is excluded before the numbers (the `kind_word`
+    precedent — in Python it is a subclass of `int`, to the row it is a
+    boolean); int|float add. The inner keys' grammar is KBN-64's open question
+    (the write path asks the outer kind only): a value that is not a real
+    number carries no count to add, and that edge is recorded, not answered."""
+
+    sums = _zero_usage_totals()
+    if not isinstance(usage, Mapping):
+        return sums
+    for key in sums:
+        value = usage.get(key)
+        if isinstance(value, bool):
+            continue  # the kind_word precedent: a boolean is not a number
+        if isinstance(value, int | float):
+            sums[key] += value
+    return sums
+
+
+async def cost_dashboard(conn, *, project_id: str) -> dict[str, Any]:
+    """The costs dashboard's reads (docs/08 Costs, KBN-90), in one body:
+    cost and tokens per project, per agent and per card, over time, and the
+    top cards by tokens.
+
+    The cuts, and the readings each rests on (each named in the KBN-90 card
+    comment — the narrower reading where docs/08's sentence admits more than
+    one):
+
+    * `totals` — the per-project cut: every attempt row of the project's
+      cards summed as they stand. Every read here is project-scoped and the
+      UI serves one project at a time, so the per-project cut IS the read on
+      the project itself; cross-project totals are not named by M4 (they are
+      10-candidates' budget-caps/kill-switch item, post-M5).
+    * `agents` — the per-agent cut: grouped by every actor the project's
+      attempts name, in name order (the registry precedent). Rows answer as
+      they stand and the read gates no kind — a human's claim is an attempt
+      too (docs/08's human claim), and the KBN-86 stats precedent made the
+      same refusal to gate. Each row carries the actor's id and the name the
+      actors module's read answers (`actor`), so the page says the agent by
+      the name the registry says it by.
+    * `cards` — the per-card cut AND the top-cards answer in one list: the
+      metric docs/08's purpose clause needs ("finds the tasks that keep
+      failing — prime candidates for re-spec") is tokens, read as the sum of
+      `input_tokens` and `output_tokens` per card, ordered DESCENDING by that
+      sum, ties by card key (deterministic). No limit: a limit would be a
+      magic number, and no config key joins with this card — the ordering IS
+      the top-cards answer, the head of the list is the re-spec candidates,
+      and a card no attempt touched answers no row (the cut groups attempts;
+      there is nothing to sum behind it).
+    * `by_day` — the over-time cut: one grouping, by day on the attempt's own
+      stamp. `started_at` is the always-present candidate (`ended_at` is
+      nullable, docs/03); the day key is its ISO-date prefix — the stamp's
+      own format (`core.dtime.STAMP_FORMAT`) carries the UTC offset, so the
+      prefix is the UTC day, and lexicographic day order is chronological.
+      docs/08 names one grouping ("over time"), and a per-agent/per-card
+      cross-product body is wider than the sentence: the per-agent and
+      per-card cuts answer totals, the day series answers the project.
+
+    **The usage scan** (the recorded reading, filing picture 2): this read
+    **is** a scan in the docs/06 06-conventions sense, exactly as KBN-86's
+    `agent_stats` is — it consults `usage` once per row over the project's
+    rows, so one row whose stored text will not parse refuses the **whole**
+    read `MALFORMED_COLUMN` through the same `ScanColumns` guard, `refuse`
+    called before any sum: never a partial aggregate, no silent skip beyond
+    the recorded edges, and no second guard or code for the summing read. The
+    wrong-kind half of the trigger stays where KBN-56 left it: no `attempts`
+    column is declared in `COLUMN_SHAPES`, so a stored value that parses
+    cleanly but is not the object docs/03 declares for `usage` is not
+    collected by the scan, and `_usage_sums` adds no key a non-Mapping does
+    not hold. The sums answer over EVERY attempt row of the project's cards
+    as they stand — the precedent sums every row's usage, and a live lease's
+    usage is the column's `{}` default, which adds nothing.
+
+    The door that answers this is the single-door family (the filing's
+    narrower candidate, recorded in the KBN-90 comment): one GET,
+    `GET /projects/{ref}/costs` on the attempts router — the module that owns
+    `attempts.usage`, the KBN-86 stats door's placement precedent — one body,
+    the four cuts above.
+    """
+
+    rows = await for_project(conn, project_id=project_id)
+    scan = ScanColumns()
+    entries: list[tuple[AttemptRow, str, Any]] = []
+    for row, card_key in rows:
+        usage = scan.parse_attempt("usage", row.usage, card_key=card_key, attempt_id=row.id)
+        entries.append((row, card_key, usage))
+    # The scan's one refusal for every damaged row it read, before any sum:
+    # a damaged `usage` column refuses the whole read, never a partial sum
+    # (the KBN-86 precedent, exactly).
+    scan.refuse()
+
+    totals = _zero_usage_totals()
+    by_actor: dict[str, dict[str, int | float]] = {}
+    by_card: dict[str, dict[str, int | float]] = {}
+    by_day: dict[str, dict[str, int | float]] = {}
+    for row, card_key, usage in entries:
+        sums = _usage_sums(usage)
+        day = row.started_at[:10]  # the ISO-date prefix: the stamp's own UTC day
+        for bucket in (
+            totals,
+            by_actor.setdefault(row.actor_id, _zero_usage_totals()),
+            by_card.setdefault(card_key, _zero_usage_totals()),
+            by_day.setdefault(day, _zero_usage_totals()),
+        ):
+            for key in bucket:
+                bucket[key] += sums[key]
+
+    agents: list[dict[str, Any]] = []
+    for actor_id, sums in by_actor.items():
+        who = await actor_of(conn, actor_id)
+        agents.append({"actor_id": actor_id, "name": who.name, **sums})
+    agents.sort(key=lambda entry: str(entry["name"]))
+
+    cards: list[dict[str, Any]] = [
+        {"card": card_key, **sums} for card_key, sums in by_card.items()
+    ]
+    # The top-cards ordering: tokens (input + output) descending, ties by card
+    # key — the recorded reading above, the one list that answers both cuts.
+    cards.sort(
+        key=lambda entry: (
+            -(entry["input_tokens"] + entry["output_tokens"]),
+            str(entry["card"]),
+        )
+    )
+
+    days: list[dict[str, Any]] = [
+        {"day": day, **sums} for day, sums in sorted(by_day.items())
+    ]
+
+    return {"totals": totals, "agents": agents, "cards": cards, "by_day": days}

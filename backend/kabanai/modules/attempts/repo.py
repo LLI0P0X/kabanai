@@ -4,12 +4,12 @@ A lease is live iff `status='leased' AND lease_expires_at > now` (docs/03-notes)
 — every lease question below is that one query.
 
 The one table read here that is **not** this module's is `cards`, in the stats
-read's join (KBN-86): a cross-module read, legal while there is one database
-(the `cards.repo` header names the same fact for its own audit-row read). The
-join scopes the row set by the card's project — docs/09: keep scoping every
-query by project — and carries each row's card **key**, the vocabulary a
-refusal names a damaged row in (docs/06: an id in a refusal body is a fact
-the caller cannot act on).
+read's join (KBN-86) and the costs dashboard's (KBN-90): a cross-module read,
+legal while there is one database (the `cards.repo` header names the same fact
+for its own audit-row read). The join scopes the row set by the card's project
+— docs/09: keep scoping every query by project — and carries each row's card
+**key**, the vocabulary a refusal names a damaged row in (docs/06: an id in a
+refusal body is a fact the caller cannot act on).
 """
 
 from __future__ import annotations
@@ -94,6 +94,32 @@ async def for_actor_in_project(
         .select_from(ATTEMPTS)
         .join(CARDS, CARDS.c.id == ATTEMPTS.c.card_id)
         .where(ATTEMPTS.c.actor_id == actor_id)
+        .where(CARDS.c.project_id == project_id)
+        .order_by(ATTEMPTS.c.started_at)
+    )
+    rows: list[tuple[AttemptRow, str]] = []
+    for hit in await conn.execute(stmt):
+        data = hit._asdict()
+        card_key = str(data.pop("key"))
+        rows.append((AttemptRow(**data), card_key))
+    return rows
+
+
+async def for_project(conn, *, project_id: str) -> list[tuple[AttemptRow, str]]:
+    """Every attempt on one project's cards, each paired with its card's
+    **key** (docs/08 Costs: the dashboard's reads, KBN-90).
+
+    The join is the `for_actor_in_project` shape without the actor filter:
+    the row set is scoped by the card's project like every query on this
+    board (docs/09), and the dashboard's scan names a damaged row's card by
+    key — the vocabulary a caller can act on (docs/06). Ordered by
+    `started_at`: the row's life order, stable across reads.
+    """
+
+    stmt = (
+        select(ATTEMPTS, CARDS.c.key)
+        .select_from(ATTEMPTS)
+        .join(CARDS, CARDS.c.id == ATTEMPTS.c.card_id)
         .where(CARDS.c.project_id == project_id)
         .order_by(ATTEMPTS.c.started_at)
     )

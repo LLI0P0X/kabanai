@@ -3,6 +3,7 @@ import { Agents } from "./Agents";
 import type { ParsedCard } from "./api";
 import { Board } from "./Board";
 import { CardDetail } from "./CardDetail";
+import { Costs } from "./Costs";
 import { Skills } from "./Skills";
 
 // How the skeleton page is given what the read needs (recorded readings, KBN-81):
@@ -89,7 +90,9 @@ export function App() {
   // reading (KBN-81/84's recorded moment); this one deliberately needs none.
   // The skills page is the next view in the same recorded shape (KBN-88, the
   // card's filing picture 6): the nav entry names it, the URL never changes.
-  const [view, setView] = useState<"board" | "agents" | "skills">("board");
+  // The costs page is the fourth view in the same recorded shape (KBN-90,
+  // filing picture 6): the nav entry names it, the URL never changes.
+  const [view, setView] = useState<"board" | "agents" | "skills" | "costs">("board");
 
   if (token === "") {
     return (
@@ -150,6 +153,16 @@ export function App() {
           >
             skills
           </button>
+          <button
+            type="button"
+            className={view === "costs" ? "nav-on" : undefined}
+            onClick={() => {
+              setSelected(null);
+              setView("costs");
+            }}
+          >
+            costs
+          </button>
         </nav>
         <button
           type="button"
@@ -179,6 +192,8 @@ export function App() {
         <Agents project={project} token={token} />
       ) : view === "skills" ? (
         <Skills project={project} token={token} />
+      ) : view === "costs" ? (
+        <Costs project={project} token={token} />
       ) : (
         <Board project={project} token={token} onOpen={setSelected} />
       )}

@@ -491,7 +491,10 @@ def test_the_nav_names_the_skills_view() -> None:
     recorded shape's pins are the union, the nav and the switch)."""
 
     app = code_only((FRONTEND / "src" / "App.tsx").read_text(encoding="utf-8"))
-    assert re.search(r'useState<"board" \| "agents" \| "skills">', app), (
+    # The union tracks the recorded view shape (KBN-85); KBN-90 added the
+    # fourth view ("costs") to it, so the pin names all four — the skills
+    # view it exists for is still named by the union.
+    assert re.search(r'useState<"board" \| "agents" \| "skills" \| "costs">', app), (
         "frontend/src/App.tsx's view union no longer names the skills view"
     )
     assert re.search(r"setView\(\"skills\"\)", app), (

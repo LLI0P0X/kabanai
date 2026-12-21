@@ -371,3 +371,65 @@ export async function fetchSkills(ref: string, token: string): Promise<SkillRow[
   }
   return (await response.json()) as SkillRow[];
 }
+
+// ---------------------------------------------------------------------------
+// The Costs page's read (KBN-90, docs/08 "Costs"): the dashboard's cuts in one
+// body — the single-door family the card records. One route,
+// `GET /projects/{ref}/costs`, on the attempts router (the module that owns
+// `attempts.usage`, the KBN-86 stats door's placement precedent), answering
+// the project totals, the per-agent and per-card cuts and the over-time day
+// series. The page renders the numbers and the ordering the read answers —
+// no charting library, no new dependency (filing picture 5) — and re-shapes
+// nothing: the per-card list arrives in the read's own tokens order.
+// ---------------------------------------------------------------------------
+
+/** The three sums docs/08's Costs wording names — cost and tokens — over one
+ *  cut: the same keys the per-agent stats sum (the KBN-86 precedent).
+ *  `seconds` is not part of the wording and joins no cut. */
+export interface UsageTotals {
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+/** One per-agent row: the actor's id and name beside their three sums. The
+ *  cut groups every actor the project's attempts name — rows as they stand,
+ *  a human's claim is an attempt too (the KBN-86 no-kind-gate precedent) —
+ *  in name order, the registry's. */
+export interface AgentCost extends UsageTotals {
+  actor_id: string;
+  name: string;
+}
+
+/** One per-card row: the card's key (the vocabulary the board's own refusals
+ *  and links use) beside its three sums. The list arrives in the read's own
+ *  order — input + output tokens descending, the top-cards ordering docs/08
+ *  names — and the head of the list is the re-spec candidates; the page
+ *  slices no limit of its own. */
+export interface CardCost extends UsageTotals {
+  card: string;
+}
+
+/** One over-time row: the ISO day (the UTC date prefix of the attempt's
+ *  `started_at`, the always-present stamp) beside that day's three sums. */
+export interface DayCost extends UsageTotals {
+  day: string;
+}
+
+/** The dashboard's whole answer — one body, the cuts the page renders. */
+export interface CostsDashboard {
+  totals: UsageTotals;
+  agents: AgentCost[];
+  cards: CardCost[];
+  by_day: DayCost[];
+}
+
+export async function fetchCosts(ref: string, token: string): Promise<CostsDashboard> {
+  const response = await fetch(`/projects/${encodeURIComponent(ref)}/costs`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as CostsDashboard;
+}
