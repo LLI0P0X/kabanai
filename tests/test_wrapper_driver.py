@@ -56,7 +56,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
+from kabanai.core.config import resolve_system_settings
+from kabanai.main import create_app
+from kabanai_worker.board import unwrap
 from kabanai_worker.config import BoardSettings, DriverSettings, GitSettings, WorkerSettings
 from kabanai_worker.driver import (
     TOKEN_ENV,
@@ -69,6 +73,7 @@ from kabanai_worker.driver import (
     to_session_result,
 )
 from kabanai_worker.git import GitDuty, PrepareResult
+from kabanai_worker.loop import SettingsReader, resolve_spawn_model
 from kabanai_worker.skills import SkillsError, SyncResult, sync_project_skills
 from test_wrapper_git import PROJECT, CliCall, DoorBoard, _card, _make_origin
 
@@ -244,8 +249,17 @@ def _config_path(workdir: Path) -> Path:
     return workdir.parent / f"{workdir.name}.mcp.json"
 
 
-def _spawn(env: Env, workdir: Path, extra_env: dict[str, str] | None = None) -> DriverResult:
-    """One spawn through the driver the host config selects, in `workdir`."""
+def _spawn(
+    env: Env,
+    workdir: Path,
+    extra_env: dict[str, str] | None = None,
+    model: str | None = None,
+) -> DriverResult:
+    """One spawn through the driver the host config selects, in `workdir`.
+
+    `model` is the per-stage override the spawn carries (KBN-89): `None` — the
+    settings chain named no override — passes no model flag of its own.
+    """
 
     driver = select_driver(env.settings)
     request = SpawnRequest(
@@ -257,8 +271,52 @@ def _spawn(env: Env, workdir: Path, extra_env: dict[str, str] | None = None) -> 
             allowed_tools=DEMO_ALLOWED_TOOLS, permission_mode="acceptEdits"
         ),
         env={"STANDIN_RECORD": str(env.record), **(extra_env or {})},
+        model=model,
     )
     return driver.spawn(request)
+
+
+def _seed_project_settings(board_file: Path, project: str, settings: dict[str, Any]) -> None:
+    """The project layer of the settings chain as test scaffolding (KBN-89
+    picture 2's shape): the `projects.settings` column (TEXT JSON, migration
+    0001) — the value the CLI's project-update would write, except the CLI has
+    no project-update verb, so the test seeds the column by direct SQL on the
+    test board (CLAUDE.md: tests build their own file). The deep-merged answer
+    the door gives is the seed over the system config over the defaults, not
+    the seed alone."""
+
+    con = sqlite3.connect(board_file)
+    try:
+        con.execute(
+            "UPDATE projects SET settings = ? WHERE name = ?",
+            (json.dumps(settings), project),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _settings_door_reader(app: Any, token: str) -> SettingsReader:
+    """The reader that stands the real settings door in-process (KBN-89
+    picture 3's constraint): one authenticated GET to
+    `GET /projects/{ref}/settings` over the runner's bearer, the established
+    httpx2 ASGITransport shape (`DoorBoard._call`, tests/test_skills.py's
+    `_wire`). The answer is the body the door gives — the deep-merged settings
+    on success, the docs/06 refusal body otherwise (the cycle `unwrap`s it)."""
+
+    origin = resolve_system_settings().serving.origin
+
+    async def read(project: str) -> dict[str, Any]:
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url=origin
+        ) as client:
+            found = await client.get(
+                f"/projects/{project}/settings",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        return found.json()
+
+    return read
 
 
 def _record(env: Env) -> dict[str, Any]:
@@ -527,6 +585,120 @@ def test_the_driver_selection_reads_the_host_config() -> None:
         select_driver(WorkerSettings(driver=DriverSettings(name="custom:/opt/claude-shim")))
     with pytest.raises(DriverError, match="not a driver this wrapper knows"):
         select_driver(WorkerSettings(driver=DriverSettings(name="gpt-code")))
+
+
+# --------------------------------------------------------------------------
+# KBN-89: the per-stage model override applied when the wrapper spawns
+# --------------------------------------------------------------------------
+
+
+def test_the_spawn_carries_the_override_the_settings_chain_names(env: Env) -> None:
+    """KBN-89 acceptance 1 + the chain leg (acceptance 3): a spawn under a
+    project whose `models.in_progress` names a model runs the driver's recorded
+    command line with that model, and the source is the settings chain — the
+    resolved override reads through the project's deep-merged settings (the
+    chain leg), never a hardcoded value. The project layer is seeded by SQL
+    scaffolding (picture 2's shape); the read stands the real settings door
+    in-process; the stand-in CLI's argv record is the proof.
+    """
+
+    key = _card(env.call, "upload retry mechanism")
+    _seed_project_settings(
+        env.board_file, PROJECT, {"models": {"in_progress": "claude-stage-override"}}
+    )
+    app, _door = create_app()
+    reader = _settings_door_reader(app, env.settings.board.token)
+
+    async def walk() -> tuple[dict[str, Any], dict[str, Any], DriverResult]:
+        prepared = await env.duty.prepare(key, ATTEMPT_ID)
+        # The chain leg: the door's answer is the deep merge — the project
+        # layer's override over the system config over the defaults — not the
+        # seed alone.
+        answered = unwrap(await reader(PROJECT))
+        # The cycle's step: resolve the override the spawn rides.
+        model = await resolve_spawn_model(reader, PROJECT)
+        result = _spawn(env, prepared.worktree, model=model)
+        return answered, _record(env), result
+
+    answered, record, result = asyncio.run(walk())
+
+    # The deep-merged answer carries the project layer's override AND a
+    # default-layer key the seed never named: the chain, not the seed alone.
+    assert answered["models"]["in_progress"] == "claude-stage-override", answered["models"]
+    assert answered["limits"]["card_payload_tokens"] == 1200, answered["limits"]
+    # The spawn carried it: the stand-in's recorded command line.
+    argv = record["argv"]
+    assert argv[argv.index("--model") + 1] == "claude-stage-override", argv
+    assert result.exit_code == 0
+
+
+def test_an_unset_override_leaves_the_spawn_to_the_cli_default(env: Env) -> None:
+    """KBN-89 acceptance 2: with the override null the spawn passes no model
+    of its own — the CLI's default answers (the StageModels docstring's "unset
+    = model default"). The precedence is recorded (picture 1): the stage
+    override wins over the runner's own model, but the runner's own model has
+    no path into the wrapper today, so v1 resolves override-set -> flag,
+    null -> no flag; wiring the runner's model is not this card."""
+
+    key = _card(env.call, "upload retry mechanism")
+    # The chain names no override: the project layer is absent, so the deep
+    # merge answers the StageModels default (every stage null).
+    app, _door = create_app()
+    reader = _settings_door_reader(app, env.settings.board.token)
+
+    async def walk() -> tuple[dict[str, Any], str | None, dict[str, Any], DriverResult]:
+        prepared = await env.duty.prepare(key, ATTEMPT_ID)
+        answered = unwrap(await reader(PROJECT))
+        model = await resolve_spawn_model(reader, PROJECT)
+        result = _spawn(env, prepared.worktree, model=model)
+        return answered, model, _record(env), result
+
+    answered, model, record, result = asyncio.run(walk())
+
+    # The chain answered null for the stage the spawn rides, so the resolve
+    # answered None ...
+    assert answered["models"]["in_progress"] is None, answered["models"]
+    assert model is None
+    # ... and the spawn passed no model flag of its own.
+    argv = record["argv"]
+    assert "--model" not in argv, argv
+    assert result.exit_code == 0
+
+
+def test_the_override_is_read_from_the_chain_not_a_literal(env: Env) -> None:
+    """KBN-89 acceptance 3's "never a hardcoded value": two walks carry two
+    different model names in the project layer, and each spawn carries the name
+    its own chain read named — a literal in the wrapper could not answer both.
+    The flag's value comes from the settings chain or nowhere."""
+
+    key = _card(env.call, "upload retry mechanism")
+    app, _door = create_app()
+    reader = _settings_door_reader(app, env.settings.board.token)
+
+    async def walk() -> tuple[dict[str, Any], dict[str, Any]]:
+        prepared = await env.duty.prepare(key, ATTEMPT_ID)
+        # Walk 1: the chain names the first model.
+        _seed_project_settings(
+            env.board_file, PROJECT, {"models": {"in_progress": "claude-first"}}
+        )
+        first = await resolve_spawn_model(reader, PROJECT)
+        _spawn(env, prepared.worktree, model=first)
+        first_record = _record(env)
+        # Walk 2: the chain names a different model — the spawn carries it.
+        _seed_project_settings(
+            env.board_file, PROJECT, {"models": {"in_progress": "claude-second"}}
+        )
+        second = await resolve_spawn_model(reader, PROJECT)
+        _spawn(env, prepared.worktree, model=second)
+        second_record = _record(env)
+        return first_record, second_record
+
+    first_record, second_record = asyncio.run(walk())
+
+    first_argv = first_record["argv"]
+    second_argv = second_record["argv"]
+    assert first_argv[first_argv.index("--model") + 1] == "claude-first", first_argv
+    assert second_argv[second_argv.index("--model") + 1] == "claude-second", second_argv
 
 
 # --------------------------------------------------------------------------

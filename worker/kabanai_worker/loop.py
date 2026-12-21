@@ -73,13 +73,28 @@ The readings this module records (KBN-80's pictures, one narrow each):
   a renewal, docs/06 `heartbeat`), and docs/06's own words cover the attempt:
   the row is still `leased` until the sweep flips it.
 
+* **The spawn's model rides the settings chain (KBN-89).** docs/10's M4 line
+  promises per-stage model config applied when spawning sessions; the cycle
+  resolves the override before it builds the SpawnRequest — one read of the
+  project's deep-merged settings through the board's settings door
+  (`GET /projects/{ref}/settings`, docs/09's chain), the override extracted
+  from the answer (`models.in_progress` — the stage the wrapper's spawn rides;
+  the claim moved the card there). The read is injectable (picture 3's
+  constraint): the loop takes it like its other externals (driver, sleeper),
+  and a composition that supplies no reader is refused loudly at the start —
+  never a cycle that spawns every card without the override silently. The
+  production composition of the read (the authenticated HTTPS GET, with the
+  door URL the host declares) is owed the way every board read's is
+  (KBN-80 picture 3); the tests stand the real door in-process over it.
+
 * **What the cycle does not carry.** The emitted MCP config's cleanup with the
   attempt stays owed (KBN-78 open point 2); the session stream has no v1
   consumer (open point 5); the budgets input is carried, not enforced (open
-  point 4 — no host key names them); `next_task`'s `domains` narrowing is
-  docs/06's optional input and the cycle narrows nothing (the actor's own held
-  domains apply server-side; picture 5 names three constants, domains is not
-  among them).
+  point 4 — no host key names them); the runner's own model has no path into
+  the wrapper (KBN-89 picture 1 — wiring it is not this card); `next_task`'s
+  `domains` narrowing is docs/06's optional input and the cycle narrows nothing
+  (the actor's own held domains apply server-side; picture 5 names three
+  constants, domains is not among them).
 
 The worktree lifecycle is the cycle's: `prepare` produces it, the `finally`
 cleans it (docs/07: cleanup after attempt end — keep if uncommitted work
@@ -94,7 +109,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from .board import BoardClient, unwrap
@@ -116,6 +131,23 @@ from .skills import sync_project_skills
 #: durations and answers at once, so no test sleeps for real (picture 4).
 Sleeper = Callable[[float], Awaitable[None]]
 
+#: The stage the wrapper's spawn rides (KBN-89's recorded reading): the wrapper
+#: spawns for attempts on cards in in_progress — the claim moved them there —
+#: so the per-stage model override the spawn carries is `models.in_progress`
+#: (docs/09). `refinement` / `in_review` stay setting keys that apply to a
+#: spawn naming those stages, which the loop does not spawn today.
+SPAWN_STAGE = "in_progress"
+
+#: The cycle's settings-chain read (KBN-89, picture 3's option (a)): the
+#: project's deep-merged settings, as the board's settings door answers them —
+#: `GET /projects/{ref}/settings` over the runner's bearer (docs/09's chain,
+#: `projects.service.resolve`). Injected like the loop's other externals
+#: (driver, sleeper); the production composition — the authenticated HTTPS GET
+#: over the board's door, with the door URL the host declares — is owed the way
+#: every board read's is (KBN-80 picture 3), and the tests stand the real door
+#: in-process over it (tests/test_wrapper_driver.py).
+SettingsReader = Callable[[str], Awaitable[dict[str, Any]]]
+
 
 class LoopError(RuntimeError):
     """The loop could not start, or met a host setting it has no rule for.
@@ -125,6 +157,35 @@ class LoopError(RuntimeError):
     swallowed into a false success. A board **refusal** is not this — it
     surfaces as `BoardRefusal` from `unwrap`, with its code and details.
     """
+
+
+def _stage_model(settings: Mapping[str, Any]) -> str | None:
+    """The per-stage model override the deep-merged settings name, or None.
+
+    The answer is the board's (`projects.service.resolve`, docs/09's chain):
+    the `models` group's `SPAWN_STAGE` key. A chain that named no override
+    (null — the StageModels default) answers None, and the spawn passes no
+    model flag of its own (KBN-89's recorded precedence).
+    """
+
+    models = settings.get("models")
+    if not isinstance(models, Mapping):
+        return None
+    value = models.get(SPAWN_STAGE)
+    return value if isinstance(value, str) else None
+
+
+async def resolve_spawn_model(reader: SettingsReader, project: str) -> str | None:
+    """One settings-chain read: the override the spawn rides, resolved.
+
+    The cycle's step before it builds the SpawnRequest (KBN-89): the injected
+    reader answers the project's deep-merged settings, `unwrap` turns a refusal
+    into the `BoardRefusal` the wrapper surfaces with its code, and the override
+    is extracted from the answer. Never a hardcoded value — the flag's value
+    comes from the settings chain or nowhere (CLAUDE.md).
+    """
+
+    return _stage_model(unwrap(await reader(project)))
 
 
 async def _session(
@@ -173,6 +234,7 @@ async def _work_card(
     card_key: str,
     attempt_id: str,
     sleeper: Sleeper,
+    stage_model_reader: SettingsReader,
 ) -> None:
     """One card's cycle, in the forced order (picture 1's reading).
 
@@ -195,6 +257,10 @@ async def _work_card(
         # Duty 3's initial prompt: the rendered 04 payload, the card id pinned
         # in its first line (docs/05 duty 3).
         payload = unwrap(await board.get_card(card_key))["payload"]
+        # The spawn's model (KBN-89): the per-stage override the project's
+        # settings chain names, resolved through the injected reader before the
+        # request is built — never a hardcoded value.
+        model = await resolve_spawn_model(stage_model_reader, project)
         request = SpawnRequest(
             prompt=payload,
             workdir=prepared.worktree,
@@ -204,6 +270,7 @@ async def _work_card(
                 allowed_tools=tuple(settings.driver.allowed_tools),
                 permission_mode=settings.driver.permission_mode,
             ),
+            model=model,
         )
         result = to_session_result(
             await _session(driver, request, board, attempt_id, settings, sleeper)
@@ -246,6 +313,7 @@ async def run_loop(
     *,
     driver: SessionDriver | None = None,
     sleeper: Sleeper = asyncio.sleep,
+    stage_model_reader: SettingsReader | None = None,
 ) -> None:
     """The daemon's cycle (docs/09 Worker runner): poll, work, repeat.
 
@@ -254,7 +322,10 @@ async def run_loop(
     guess which queue to read (docs/06 `next_task`'s M1 amendment), and no
     default stands in for one (CLAUDE.md). The driver is the host config's
     selection unless one is injected; the sleeper paces the idle backoff and
-    the lease touches (picture 4's reading).
+    the lease touches (picture 4's reading). The settings reader (KBN-89) is
+    injected like the others: a cycle that composes none is refused loudly at
+    the start rather than spawn every card without the per-stage override
+    silently.
 
     The loop runs until its task is cancelled (picture 8): it catches nothing,
     so a board refusal, a git failure or a driver failure ends the task with
@@ -269,6 +340,13 @@ async def run_loop(
             "the worker settings name no project (WorkerSettings.project); the "
             "daemon serves one project per config, and a pick that named none "
             "would guess which project's queue to read (docs/06 next_task)"
+        )
+    if stage_model_reader is None:
+        raise LoopError(
+            "the cycle composes no settings reader (stage_model_reader); the "
+            "per-stage model override reads through the board's settings chain "
+            "(docs/09 models.in_progress), and a cycle that composed no reader "
+            "would spawn every card without the override silently (KBN-89)"
         )
     selected = driver if driver is not None else select_driver(settings)
     duty = GitDuty(settings, board, project=project)
@@ -288,4 +366,5 @@ async def run_loop(
             card_key=str(pick["key"]),
             attempt_id=str(pick["attempt"]),
             sleeper=sleeper,
+            stage_model_reader=stage_model_reader,
         )

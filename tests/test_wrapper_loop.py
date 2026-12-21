@@ -49,7 +49,7 @@ from kabanai_worker.config import BoardSettings, DriverSettings, GitSettings, Wo
 from kabanai_worker.driver import DriverError, DriverResult, PermissionProfile, SpawnRequest
 from kabanai_worker.git import GitError
 from kabanai_worker.heartbeat import heartbeat_interval_s
-from kabanai_worker.loop import LoopError, Sleeper, run_loop
+from kabanai_worker.loop import LoopError, SettingsReader, Sleeper, run_loop
 from test_wrapper_git import PROJECT, DoorBoard, _git, _make_origin, _reject_pushes
 
 KEY = "KBN-80"
@@ -262,7 +262,8 @@ class RefusingDriver:
 @dataclass
 class World:
     """One test's world: the host settings, the fake board, the stand-in
-    driver, the recording sleeper, and the shared timeline."""
+    driver, the recording sleeper, the settings reader, and the shared
+    timeline."""
 
     settings: WorkerSettings
     board: FakeBoard
@@ -274,6 +275,7 @@ class World:
     clone: Path
     worktree: Path
     runs_dir: Path
+    stage_model_reader: SettingsReader
 
 
 def _recording_sleeper(timeline: list[Any], sleeps: list[float]) -> Sleeper:
@@ -312,6 +314,25 @@ def _controlling_sleeper(
     return sleeper
 
 
+def _model_reader(model: str | None) -> SettingsReader:
+    """The settings-chain reader double (KBN-89): answers the settings body
+    with `models.in_progress` set to `model` — `None` is the chain naming no
+    override (the StageModels default), so the spawn carries no model. The
+    body is non-empty so the cycle's `unwrap` reads it as a success."""
+
+    async def read(project: str) -> dict[str, Any]:
+        return {"models": {"refinement": None, "in_progress": model, "in_review": None}}
+
+    return read
+
+
+def _no_override_reader() -> SettingsReader:
+    """The default world's reader: the chain names no override (every stage
+    null), so the spawn carries no model — the CLI's default answers."""
+
+    return _model_reader(None)
+
+
 def _world(
     root: Path,
     *,
@@ -325,11 +346,14 @@ def _world(
     project: str = PROJECT,
     heartbeat_min: int = 10,
     idle_backoff_s: int = 300,
+    stage_model_reader: SettingsReader | None = None,
 ) -> World:
     """One world on a real origin: the host settings the duties read, the fake
     board over `bodies`, the stand-in driver and the recording sleeper. The
     timeline and the sleeps list may be supplied by the caller — the paced
-    test's driver and controlling sleeper share them with the board.
+    test's driver and controlling sleeper share them with the board. The
+    settings reader (KBN-89) defaults to one the chain names no override for;
+    a test that exercises the override injects its own.
     """
 
     origin = _make_origin(root)
@@ -353,6 +377,7 @@ def _world(
     board = FakeBoard(shared_timeline, bodies, heartbeat_body, heartbeat_hook)
     standin = driver if driver is not None else StandInDriver(shared_timeline)
     paced = sleeper if sleeper is not None else _recording_sleeper(shared_timeline, shared_sleeps)
+    reader = stage_model_reader if stage_model_reader is not None else _no_override_reader()
     return World(
         settings=settings,
         board=board,
@@ -364,6 +389,7 @@ def _world(
         clone=cache_dir / f"{PROJECT}.git",
         worktree=cache_dir / "worktrees" / f"{KEY}-{ATTEMPT_ID[:6]}",
         runs_dir=runs_dir,
+        stage_model_reader=reader,
     )
 
 
@@ -377,7 +403,13 @@ def _run(world: World) -> None:
 
     async def drive() -> None:
         task = asyncio.create_task(
-            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+            run_loop(
+                world.board,
+                world.settings,
+                driver=world.driver,
+                sleeper=world.sleeper,
+                stage_model_reader=world.stage_model_reader,
+            )
         )
         closed = asyncio.ensure_future(world.board.closed.wait())
         try:
@@ -646,6 +678,47 @@ def test_a_loop_that_names_no_project_is_refused(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------
+# KBN-89: the spawn's model rides the settings chain
+# --------------------------------------------------------------------------
+
+
+def test_the_cycle_injects_the_resolved_model_into_the_spawn(tmp_path: Path) -> None:
+    """KBN-89: the cycle resolves the per-stage override through the injected
+    reader before it builds the SpawnRequest, and the spawn carries it. The
+    reader answers the settings body naming `models.in_progress`; the stand-in
+    driver's kept request carries the resolved model — the wiring the driver
+    test's command-line proof rides."""
+
+    reader = _model_reader("claude-cycle-override")
+    world = _world(tmp_path, bodies=[PICK_BODY], stage_model_reader=reader)
+    _run(world)
+
+    request = world.driver.requests[0]
+    assert request.model == "claude-cycle-override", request.model
+
+
+def test_a_loop_that_composes_no_settings_reader_is_refused(tmp_path: Path) -> None:
+    """KBN-89: a cycle that composes no settings reader would spawn every card
+    without the per-stage override silently — the loud refusal is the shape the
+    wrapper keeps (the no-project refusal's). The loop refuses before it polls,
+    and the refusal names the external."""
+
+    world = _world(tmp_path, bodies=[PICK_BODY])
+
+    async def drive() -> LoopError | None:
+        try:
+            await run_loop(world.board, world.settings, driver=world.driver)
+        except LoopError as exc:
+            return exc
+        return None
+
+    refusal = asyncio.run(drive())
+    assert refusal is not None, "a cycle composing no reader was not refused"
+    assert "stage_model_reader" in str(refusal), refusal
+    assert world.timeline == [], "the loop polled before refusing"
+
+
+# --------------------------------------------------------------------------
 # KBN-80 review round 2: duty 4's guarantee, the refused renewal, the boundary
 # --------------------------------------------------------------------------
 
@@ -666,7 +739,13 @@ def test_the_tail_failure_still_closes_the_attempt(tmp_path: Path) -> None:
 
     async def drive() -> GitError | None:
         task = asyncio.create_task(
-            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+            run_loop(
+                world.board,
+                world.settings,
+                driver=world.driver,
+                sleeper=world.sleeper,
+                stage_model_reader=world.stage_model_reader,
+            )
         )
         try:
             await asyncio.wait_for(task, timeout=_DEADLINE_S)
@@ -722,7 +801,13 @@ def test_a_refused_renewal_ends_the_task_with_itself(tmp_path: Path) -> None:
 
     async def drive() -> BoardRefusal:
         task = asyncio.create_task(
-            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+            run_loop(
+                world.board,
+                world.settings,
+                driver=world.driver,
+                sleeper=world.sleeper,
+                stage_model_reader=world.stage_model_reader,
+            )
         )
         closed = asyncio.ensure_future(world.board.closed.wait())
         try:
@@ -780,7 +865,13 @@ def test_a_failure_before_the_session_answers_files_no_close(tmp_path: Path) -> 
 
     async def drive() -> DriverError | None:
         task = asyncio.create_task(
-            run_loop(world.board, world.settings, driver=world.driver, sleeper=world.sleeper)
+            run_loop(
+                world.board,
+                world.settings,
+                driver=world.driver,
+                sleeper=world.sleeper,
+                stage_model_reader=world.stage_model_reader,
+            )
         )
         try:
             await asyncio.wait_for(task, timeout=_DEADLINE_S)

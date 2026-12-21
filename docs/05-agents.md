@@ -213,7 +213,9 @@ The wrapper never assumes a specific agent CLI. A driver interface isolates
 it — and this is where a small custom shim lives if one is needed:
 
 - **inputs**: initial prompt, workdir, MCP config, env (scoped token),
-  budgets from project settings, permission profile;
+  budgets from project settings, permission profile, and the per-stage model
+  override the project's settings chain names (docs/09 `models.in_progress` —
+  the stage the wrapper's spawn rides; unset, the CLI's own default answers);
 - **outputs**: result JSON (usage, cost), transcript file path, exit status;
 - **live stream** if the CLI supports it (`--output-format stream-json`),
   otherwise end-only JSON.

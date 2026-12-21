@@ -2,9 +2,11 @@
 
 The wrapper never assumes a specific agent CLI: a driver interface isolates it.
 docs/05 fixes the interface — inputs: initial prompt, workdir, MCP config, env
-(scoped token), budgets from project settings, permission profile; outputs:
-result JSON (usage, cost), transcript file path, exit status; a live stream if
-the CLI supports it (`--output-format stream-json`), otherwise end-only JSON.
+(scoped token), budgets from project settings, permission profile, and the
+per-stage model override the project's settings chain names (docs/09
+`models.in_progress`; unset, the CLI's own default answers); outputs: result
+JSON (usage, cost), transcript file path, exit status; a live stream if the CLI
+supports it (`--output-format stream-json`), otherwise end-only JSON.
 `claude-code` is the reference driver: `claude -p` headless, MCP config passed
 on the command line. The demo walk of 2026-12-14 is this shape run by hand
 (`demo/session.sh`: the prompt, `--mcp-config`, `--allowedTools`,
@@ -29,11 +31,12 @@ The readings this module records (KBN-78's open points):
   adapter, landing when a consumer or an analog does.
 * **Budgets (open point 4).** docs/05 names "budgets from project settings"
   as an input and the interface carries it; the v1 implementation maps it to
-  no command-line flag — no setting names a session turn/cost/time budget,
-  docs/10 puts per-stage model config applied when spawning sessions at M4,
-  and docs/09's sentence is the mapping: budgets go into the initial prompt
-  (the MVP card payload carries the caps, docs/04), so the driver passes them
-  through and does not enforce them.
+  no command-line flag — no setting names a session turn/cost/time budget
+  (the per-stage model config docs/10 puts at M4 is a separate input, and
+  since KBN-89 the spawn carries it as the driver's model flag — a budget is
+  not a model), and docs/09's sentence is the mapping: budgets go into the
+  initial prompt (the MVP card payload carries the caps, docs/04), so the
+  driver passes them through and does not enforce them.
 * **The spawn's proof shape (open point 6).** The `claude` CLI may not exist
   in the test environment and there is no network, so the tests run the
   driver's real spawn path — the real subprocess leg, the real command line,
@@ -134,7 +137,14 @@ class SpawnRequest:
     scoped bearer (open point 8); `env` are the session's extra env additions;
     `budgets` are the budgets from project settings docs/05 names — carried,
     not enforced, at v1 (open point 4); `permission_profile` is the profile
-    above.
+    above; `model` is the per-stage model override the project's settings
+    chain names (docs/09 `models.in_progress` — the stage the wrapper's spawn
+    rides), `None` when the chain named no override: the spawn then passes no
+    model flag of its own and the CLI's default answers (the StageModels
+    docstring's "unset = model default"). The precedence (KBN-89 picture 1):
+    the stage override wins over the runner's own model — but the runner's own
+    model has no path into the wrapper today, and wiring it is not this card's
+    scope.
     """
 
     prompt: str
@@ -144,6 +154,7 @@ class SpawnRequest:
     permission_profile: PermissionProfile
     env: Mapping[str, str] = field(default_factory=dict)
     budgets: Mapping[str, Any] = field(default_factory=dict)
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -289,6 +300,13 @@ class ClaudeCodeDriver:
             "--output-format",
             OUTPUT_FORMAT_JSON,
         ]
+        if request.model is not None:
+            # The per-stage model override the settings chain named (docs/09
+            # `models.in_progress`): the spawn carries it only when set —
+            # unset, the CLI's own default answers (KBN-89's recorded
+            # precedence). The value comes from the chain or nowhere; a
+            # literal model name here is what acceptance 3 refuses.
+            cmd += ["--model", request.model]
         env = {**os.environ, **request.env, TOKEN_ENV: request.token}
         try:
             proc = subprocess.run(
