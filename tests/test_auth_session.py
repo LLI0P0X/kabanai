@@ -15,6 +15,10 @@ The server-side legs, each one the card's acceptance asking for:
   user-existence oracle, no leak of which half failed (the card's recorded
   reading); a cookie that presents nobody falls through to the bearer, and no
   credential at all is the bearer path's own refusal, unchanged;
+* the cookie's reach is the memberships its actor holds (review round 1's
+  finding, the owner's probe P9 walk): a member of one project's cookie is
+  refused at the other project's doors, falls through to the bearer, and the
+  bearer path's own answer — SCOPE_DENIED or the token's — rides;
 * single-user mode runs exactly as today — no password set anywhere, the
   paste-bearer path untouched, the login door refusing the human who never
   set one;
@@ -299,6 +303,71 @@ def test_single_user_mode_runs_exactly_as_today(played) -> None:
         assert refused.status_code == REFUSAL_STATUS
         assert refused.json()["error"]["code"] == "BAD_CREDENTIALS"
         assert refused.headers.get("set-cookie") is None
+
+
+def test_a_cookie_is_refused_at_a_project_its_actor_does_not_belong_to(
+    played, call, fast_auth
+) -> None:
+    """Review round 1's finding, pinned (the owner's probe P9 walk): the
+    bearer path answers SCOPE_DENIED for a token that does not reach the
+    project (docs/06), so the cookie's reach is the memberships its actor
+    holds — a cookie wider than any bearer the board can mint contradicts the
+    model (docs/05 per-project membership). Nadia is a member of kaban only:
+    her valid cookie is refused at kild's doors, the fall-through rule is
+    unchanged (cookie first, bearer after), and the same cookie still
+    authenticates her own project."""
+
+    tokens: dict[str, str] = played["tokens"]  # type: ignore[assignment]
+    code, _answer, err = call(
+        ["human", "password", "nadia", "--project", "kaban", "--password", SECRET]
+    )
+    assert code == 0, err
+
+    with served() as client:
+        login = client.post("/auth/login", json={"name": "nadia", "password": SECRET})
+        assert login.status_code == 200
+
+        # Her own project: the cookie authenticates, reads and all.
+        own = client.get("/projects/kaban/cards")
+        assert own.status_code == 200
+
+        # The other project's doors — every one the probe walked: refused.
+        # No bearer rode these requests, so the bearer path's own refusal for
+        # no credential answers (the cookie presented nobody for kild).
+        for path in (
+            "/projects/kild/cards",
+            "/projects/kild/events",
+            "/projects/kild/agents",
+            "/projects/kild/costs",
+        ):
+            refused = client.get(path)
+            assert refused.status_code == REFUSAL_STATUS, (
+                f"{path} answered the cross-project cookie — the cookie's reach "
+                "is wider than any bearer the board can mint"
+            )
+            assert refused.json()["error"]["code"] == "UNKNOWN_TOKEN"
+
+        # A write door too: the review measured the flag landing on another
+        # project's card. It is refused now, and the card is untouched.
+        before = client.get("/cards/KLD-1", headers=bearer(tokens["kild"])).json()
+        flag = client.post("/cards/KLD-1/flag", json={"set": {"needs_human": True}})
+        assert flag.status_code == REFUSAL_STATUS, (
+            "the cross-project flag write landed — the review's measured write"
+        )
+        after = client.get("/cards/KLD-1", headers=bearer(tokens["kild"])).json()
+        assert after == before, "the refused flag write changed the card"
+
+        # The fall-through rule unchanged: a cookie that presents nobody for
+        # this project leaves the bearer its own answer — pavel's kild token
+        # authenticates beside nadia's kaban cookie.
+        mixed = client.get("/projects/kild/cards", headers=bearer(tokens["kild"]))
+        assert mixed.status_code == 200
+
+        # And the bearer path's own cross-project refusal, unchanged: a kaban
+        # token at kild's door is SCOPE_DENIED whether or not a cookie rides.
+        denied = client.get("/projects/kild/cards", headers=bearer(tokens["kaban"]))
+        assert denied.status_code == REFUSAL_STATUS
+        assert denied.json()["error"]["code"] == "SCOPE_DENIED"
 
 
 # ---------------------------------------------------------------------------

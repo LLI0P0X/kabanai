@@ -89,10 +89,15 @@ authenticates the UI's REST doors alongside the pasted bearer, which keeps
 working unchanged: the routes the page calls authenticate through
 `actors.service.authenticate_ui` — the cookie first, the bearer after, one rule
 for whichever credential the request carries — and the `Authorization` header
-is optional there, because the cookie can carry the auth alone. The MCP door
-stays bearer-only: the cookie never authenticates a board tool call, and the
-verifier is unchanged. The Job-services routes below stay `jobs:*`-token-only —
-their contract is token-scoped. The routes the page does not call (`/whoami`,
+is optional there, because the cookie can carry the auth alone. A cookie's
+reach is the memberships its actor holds (05): one naming a non-member of the
+project the route acts on presents nobody for that project and falls through
+to the bearer, exactly as a cookie that does not verify does — `SCOPE_DENIED`
+stays the bearer path's own answer to a credential that does not reach the
+project. The MCP door stays bearer-only: the cookie never authenticates a
+board tool call, and the verifier is unchanged. The Job-services routes below
+stay `jobs:*`-token-only — their contract is token-scoped. The routes the page
+does not call (`/whoami`,
 the projects reads, `/cards/{key}/comments`, `/attempts/{ref}`, the
 branch-ledger read) stay bearer-only; a UI card that grows a fetch onto one
 extends the set. The sentence above — the UI runs behind token auth without

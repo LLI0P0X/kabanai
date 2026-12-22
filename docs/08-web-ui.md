@@ -102,10 +102,15 @@ restart ends every session and a multi-process deployment names the key) —
 `HttpOnly`, `SameSite=Lax`, `Path=/`, and a session cookie: it dies with the
 browser. It carries the actor's id, never the password or the hash. It
 authenticates the UI's REST doors — the routes the page calls — alongside the
-pasted bearer, which keeps working unchanged; it never authenticates an MCP
-tool call (API/MCP auth is always token-based: 03-ddl defines the `api_tokens`
-table; 03-notes names the `jobs:*` scope vocabulary), and the jobs routes stay
-`jobs:*`-token-only.
+pasted bearer, which keeps working unchanged; its reach is the projects its
+actor belongs to, though: the membership row (05) is the cookie's reach, the
+bearer-scope analogue — a cookie naming an actor who is not a member of the
+project the route acts on presents nobody for that project and falls through
+to the bearer, exactly as a cookie that does not verify does, and a member
+without the role a door needs is refused, not fallen through. It never
+authenticates an MCP tool call (API/MCP auth is always token-based: 03-ddl
+defines the `api_tokens` table; 03-notes names the `jobs:*` scope vocabulary),
+and the jobs routes stay `jobs:*`-token-only.
 
 Single-user mode stays first-class: a deployment with no password set runs
 exactly as it did — the single human actor is provisioned via CLI (`kabanai

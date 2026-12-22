@@ -401,7 +401,8 @@ async def authenticate_ui(
     One rule for whichever credential the request carries, below every UI door:
     a cookie that presents an actor authenticates it (the role gate runs on it
     exactly as on a bearer), a cookie that presents nobody — a value that does
-    not verify, one naming an actor the board never made — falls through to
+    not verify, one naming an actor the board never made, one naming an actor
+    who is not a member of the project the route acts on — falls through to
     the bearer, and the bearer path's own refusal answers when that carries
     nothing either. The bearer keeps working unchanged: the paste path of a
     single-user deployment is untouched.
@@ -428,12 +429,19 @@ async def authenticate_session(
     """The actor a session cookie presents, or None when it presents nobody.
 
     The signature is the cookie's own (std lib HMAC over `auth.session_secret`,
-    `core/session.py`); what it authenticates is the actor row it names. The
-    project-scope check a bearer carries is not run here: a cookie names an
-    actor, not a scope set, and the docs name no session-scope rule — the
-    narrower reading authenticates the actor and leaves project scoping to the
-    route's own project (the card's recorded reading, KBN-96). The role gate
-    is not new and does run: `_role_check`, the guard `authenticate` runs.
+    `core/session.py`); what it authenticates is the actor row it names — and,
+    when the door carries a project, the membership the actor holds there
+    (docs/05: the role model is per-project membership). A cookie naming an
+    actor who is not a member of the project the route acts on presents nobody
+    FOR THAT PROJECT and answers None, so the caller falls through to the
+    bearer exactly as it does for a value that does not verify: the cookie's
+    reach is the projects its actor belongs to, the membership row being the
+    bearer-scope analogue (docs/06: a credential's reach is the projects it
+    was issued for — review round 1, KBN-96; a cookie wider than any bearer
+    the board can mint contradicts the model). The role gate is not new and
+    does run: `_role_check`, the guard `authenticate` runs — a member without
+    the role a door needs is refused, not fallen through, because the cookie
+    does present someone for the project.
     """
 
     actor_id = verify_session(session)
@@ -442,6 +450,10 @@ async def authenticate_session(
     who = await find_actor(conn, actor_id)
     if who is None:
         return None
+    if project_id is not None:
+        member = await find_member(conn, project_id=project_id, actor_id=who.id)
+        if member is None:
+            return None
     await _role_check(conn, project_id=project_id, roles=roles, actor_row=who)
     return who
 
