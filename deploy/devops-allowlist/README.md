@@ -66,8 +66,9 @@ command, and no blanket-root line ships in it.
 Every allow entry names a specific command: `Bash(<binary> <specific
 argument>)`, optionally with the CLI's trailing `:*` prefix marker. A
 `sudo` entry names what it does beyond the binary. Never add: a bare
-`sudo`, a `sudo` whose arguments are a wildcard, a root-shell escape
-(`su`, `-i`, `bash`, `sh`), or an entry that is a bare wildcard.
+`sudo`, a `sudo` whose arguments are a wildcard, a root-shell escape —
+`su`, `-i`, `-s`, `bash` or `sh` in the head position, with or without
+the `sudo` prefix — or an entry that is a bare wildcard.
 `tests/test_devops_card.py` refuses any of these shipping — the
 acceptance's "never blanket root" made executable.
 

@@ -27,10 +27,11 @@ not touch). The four acceptance items, each proven here:
   pattern: outside `backend/`, read by tests, never executed by the server)
   names specific commands in the agent CLI's own permission vocabulary, and
   no blanket-root line ships in it: no bare `sudo`, no wildcarded `sudo`
-  arguments, no root-shell escape, no bare wildcard, nothing but the CLI's
-  trailing `:*` prefix marker. The setup notes carry no blanket sudoers line
-  either. The artifact is read here, never executed — no sudo, no host
-  mutation, no subprocess.
+  arguments, no root-shell escape in the head position (`su`, `-i`, `-s`,
+  `bash`, `sh` — with or without the `sudo` prefix), no bare wildcard,
+  nothing but the CLI's trailing `:*` prefix marker. The setup notes carry
+  no blanket sudoers line either. The artifact is read here, never executed
+  — no sudo, no host mutation, no subprocess.
 * **the-docs-shape-it** — docs/09's stance, docs/07's Devops section and
   docs/10's open question #2 are shaped/answered; the doc-drift checker stays
   exit 0 (the README of `deploy/devops-allowlist/` carries the install notes,
@@ -344,8 +345,11 @@ def test_risk_high_refuses_the_agent_and_the_human_passes_the_gate(call, refusal
 #: stance and docs/05's permission model name.
 _RULE = re.compile(r"^Bash\((?P<cmd>.+)\)$")
 
-#: A root-shell escape is blanket root in everything but spelling.
-_SHELL_ESCAPE = re.compile(r"^sudo\s+(su|-i|-s|bash|sh)\b")
+#: A root-shell escape is blanket root in everything but spelling: the HEAD
+#: of the command — with OR without a `sudo` prefix — names root (su, sudo's
+#: own shell switches) or a shell (bash, sh), and no argument list makes it
+#: targeted. Anchored, so `ssh`/`shasum` heads are not this rule's.
+_SHELL_ESCAPE = re.compile(r"^(?:sudo\s+)?(?:su|-i|-s|bash|sh)\b")
 
 #: Blanket-root shapes in the template text: a wildcarded sudo, a bare
 #: `Bash(` wildcard, or sudoers vocabulary that has no place in the CLI's
@@ -390,13 +394,16 @@ def test_the_allowlist_template_names_specific_commands_and_never_blanket_root()
         # The CLI's prefix marker is one trailing ":*"; nothing else wildcards.
         core = cmd[: -len(":*")] if cmd.endswith(":*") else cmd
         assert "*" not in core, f"the entry wildcards beyond the trailing ':*' marker: {entry!r}"
+        # The escape rule reads the HEAD, with or without a `sudo` prefix, and
+        # runs before the token counts: whatever the arguments say, an entry
+        # whose head is a root shell or a root switch is not a targeted command.
+        assert not _SHELL_ESCAPE.match(core), f"the entry is a root-shell escape: {entry!r}"
         tokens = core.split()
         assert len(tokens) >= 2, f"the entry names a binary with no argument: {entry!r}"
         if tokens[0] == "sudo":
             # Targeted sudo: the entry names what it does beyond the binary —
             # `sudo systemctl` with wildcarded arguments is not targeted.
             assert len(tokens) >= 3, f"the sudo entry is not targeted: {entry!r}"
-            assert not _SHELL_ESCAPE.match(core), f"the sudo entry is a shell escape: {entry!r}"
 
     for pattern in _TEMPLATE_BLANKET:
         assert not pattern.search(text), (
