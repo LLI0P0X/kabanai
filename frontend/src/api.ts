@@ -97,9 +97,19 @@ export async function refusalFrom(response: Response): Promise<BoardRefusal> {
   );
 }
 
+/** The auth header the page carries (docs/08 Auth, KBN-96): the pasted
+ *  bearer, or nothing in session mode. The login door's cookie rides the
+ *  request automatically (a same-origin fetch sends cookies), and the UI's
+ *  REST doors authenticate through it first (`authenticate_ui`), so the
+ *  header is optional there and an empty token sends no header at all. One
+ *  helper, every fetch — the paste path and the session path cannot drift. */
+export function authHeaders(token: string): Record<string, string> {
+  return token === "" ? {} : { Authorization: `Bearer ${token}` };
+}
+
 export async function fetchBoard(ref: string, token: string): Promise<ParsedCard[]> {
   const response = await fetch(`/projects/${encodeURIComponent(ref)}/cards`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -215,7 +225,7 @@ export interface FeedRow {
 
 export async function fetchCard(key: string, token: string): Promise<CardDetail> {
   const response = await fetch(`/cards/${encodeURIComponent(key)}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -237,7 +247,7 @@ export async function fetchCard(key: string, token: string): Promise<CardDetail>
 
 export async function fetchAttempts(key: string, token: string): Promise<AttemptItem[]> {
   const response = await fetch(`/cards/${encodeURIComponent(key)}/attempts`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -251,7 +261,7 @@ export async function fetchAttempts(key: string, token: string): Promise<Attempt
  *  acceptance requires the read from the existing project feed. */
 export async function fetchEventFeed(ref: string, token: string): Promise<FeedRow[]> {
   const response = await fetch(`/projects/${encodeURIComponent(ref)}/events`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -317,7 +327,7 @@ export interface AgentStats {
 
 export async function fetchRegistry(ref: string, token: string): Promise<AgentRegistryRow[]> {
   const response = await fetch(`/projects/${encodeURIComponent(ref)}/agents`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -332,7 +342,7 @@ export async function fetchAgentStats(
 ): Promise<AgentStats> {
   const response = await fetch(
     `/projects/${encodeURIComponent(ref)}/agents/${encodeURIComponent(actorId)}/stats`,
-    { headers: { Authorization: `Bearer ${token}` } },
+    { headers: authHeaders(token) },
   );
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -364,7 +374,7 @@ export interface SkillRow {
 
 export async function fetchSkills(ref: string, token: string): Promise<SkillRow[]> {
   const response = await fetch(`/projects/${encodeURIComponent(ref)}/skills`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);
@@ -426,7 +436,7 @@ export interface CostsDashboard {
 
 export async function fetchCosts(ref: string, token: string): Promise<CostsDashboard> {
   const response = await fetch(`/projects/${encodeURIComponent(ref)}/costs`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   });
   if (!response.ok) {
     throw await refusalFrom(response);

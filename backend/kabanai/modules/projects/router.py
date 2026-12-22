@@ -7,7 +7,9 @@ route cannot soften a check.
 
 Read-only at M0/M1 (docs/06 amendment): GET is all this
 surface offers. Writes stay on the CLI (a human, locally) and on MCP (an agent,
-by token) until M3 gives the web UI its own login path.
+by token); the web UI's login path is M5's door (docs/08 Auth, shaped by
+KBN-96) — M3 landed the page without it, behind the pasted bearer — and this
+router's surface stays GET-only: the page's project reads need no write door.
 """
 
 from __future__ import annotations

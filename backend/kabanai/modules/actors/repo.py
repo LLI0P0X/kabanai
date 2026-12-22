@@ -70,6 +70,19 @@ async def insert_human(conn, *, actor_id: str, email: str | None, default_lang: 
     return row
 
 
+async def update_auth_hash(conn, *, actor_id: str, auth_hash: str) -> None:
+    """The password write: `humans.auth_hash` is the only column it touches.
+
+    The hash is computed by the caller (`core/passwords.py`, the verb hashes
+    before the write), so this is the SQL half of the write path and nothing
+    else — the plaintext never reaches here (docs/08 Auth, KBN-96).
+    """
+
+    await conn.execute(
+        update(HUMANS).where(HUMANS.c.actor_id == actor_id).values(auth_hash=auth_hash)
+    )
+
+
 async def insert_agent(
     conn,
     *,

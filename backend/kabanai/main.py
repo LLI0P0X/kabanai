@@ -42,11 +42,12 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .core.config import resolve_system_settings
 from .core.db import readonly, transaction
 from .core.errors import BUSY, Rejected, refusal
+from .core.session import SESSION_COOKIE
 from .core.tokens import bearer_presentation
 from .events.bus import EventRow, feed, subscribe, unsubscribe
 from .mcp import Door
 from .modules.actors.router import router as actors_router
-from .modules.actors.service import authenticate
+from .modules.actors.service import authenticate_ui
 from .modules.attempts.router import router as attempts_router
 from .modules.attempts.service import expire_leases
 from .modules.cards.router import router as cards_router
@@ -112,14 +113,18 @@ async def housekeeping() -> None:
 
 #: The event feed and its SSE form belong to the composition root, not to a module
 #: service (docs/09: "the event row doubles as the SSE outbox"), so they ride a router
-#: of their own that every instance `create_app()` builds includes.
+#: of their own that every instance `create_app()` builds includes. Both are doors of
+#: the page (the Activity tab and the live board), so they authenticate through
+#: `actors.service.authenticate_ui` — the session cookie first, the pasted bearer
+#: after (docs/08 Auth, KBN-96).
 feed_router = APIRouter(tags=["events"])
 
 
 @feed_router.get("/projects/{ref}/events")
 async def event_feed(
     ref: str,
-    authorization: str = Header(...),
+    request: Request,
+    authorization: str = Header(default=""),
     after: int = 0,
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
@@ -127,7 +132,12 @@ async def event_feed(
 
     async with readonly() as conn:
         scope = await project_id(conn, ref)
-        await authenticate(conn, presentation=bearer_presentation(authorization), project_id=scope)
+        await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=scope,
+        )
         rows = await feed(conn, project_id=scope, after=after, limit=limit)
         return [row.model_dump(mode="json") for row in rows]
 
@@ -135,14 +145,20 @@ async def event_feed(
 @feed_router.get("/projects/{ref}/events/stream")
 async def event_stream(
     ref: str,
-    authorization: str = Header(...),
+    request: Request,
+    authorization: str = Header(default=""),
     after: int = 0,
 ) -> EventSourceResponse:
     """SSE over the same audit rows: what the client missed, then the live bus."""
 
     async with readonly() as conn:
         scope = await project_id(conn, ref)
-        await authenticate(conn, presentation=bearer_presentation(authorization), project_id=scope)
+        await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=scope,
+        )
         # Subscribe before the backlog read: a row published in the interval lands in
         # both halves, and the cursor below drops the duplicate rather than losing it.
         queue = subscribe(scope)

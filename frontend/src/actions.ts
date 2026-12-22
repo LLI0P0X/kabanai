@@ -7,7 +7,9 @@
 // (which is why the door helper below is method-aware) — plus the Agents
 // page's three human doors (KBN-91's, docs/08 Agents: "pause (excluded from
 // `next_task`), rotate token"): pause, resume and rotate-token, all POST,
-// bodyless — the ask is the path and the bearer.
+// bodyless — the ask is the path and the bearer. Plus the login door
+// (docs/08 Auth, KBN-96): `POST /auth/login` — the prompt screen's way in,
+// and the one door here that carries no bearer, because it mints the session.
 //
 // The page holds no rule of its own (docs/09 boundary, docs/06 "Two doors,
 // one service layer"): every call produces exactly the door's ask body — the
@@ -29,7 +31,7 @@
 // claim answer `attempts`' own, the report answer `gitops`' own); they land
 // in the page as-is, never re-shaped here.
 
-import { BoardRefusal, refusalFrom, type AcceptanceItem } from "./api";
+import { authHeaders, BoardRefusal, refusalFrom, type AcceptanceItem } from "./api";
 
 // ---------------------------------------------------------------------------
 // The ask bodies: exactly the closed models' shapes (KBN-83). Each builder
@@ -219,7 +221,7 @@ async function doorCall<T>(
   body: unknown,
   token: string,
 ): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = authHeaders(token);
   const init: RequestInit = { method, headers };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -398,4 +400,37 @@ export function describeRefusal(error: unknown): string {
     return `${error.code} — ${error.message}${legal}`;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+// ---------------------------------------------------------------------------
+// The login door (docs/08 Auth, KBN-96): `POST /auth/login` — the page's
+// prompt screen's way in, and the one door here that carries no bearer,
+// because it is the door that mints the session cookie. The ask is the
+// backend `LoginAsk`'s shape exactly (pinned against its `model_fields` by
+// `tests/test_auth_session.py`); a wrong answer is `BAD_CREDENTIALS` through
+// `refusalFrom` — one code for every failure, never naming which half failed.
+// ---------------------------------------------------------------------------
+
+/** `LoginAsk`'s two fields (actors.router): the prompt screen's ask. */
+export interface LoginAskBody {
+  name: string;
+  password: string;
+}
+
+/** The login answer: the actor the session cookie carries. */
+export interface LoginBody {
+  actor_id: string;
+  name: string;
+}
+
+export async function login(name: string, password: string): Promise<LoginBody> {
+  const response = await fetch("/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, password } satisfies LoginAskBody),
+  });
+  if (!response.ok) {
+    throw await refusalFrom(response);
+  }
+  return (await response.json()) as LoginBody;
 }

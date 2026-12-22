@@ -80,6 +80,26 @@ unchanged. The rest of the surface stays read-only: `link_branch`, `split_card`,
 `update_card`, `record_review` and the rest keep their current doors (CLI and
 MCP), and the Job-services routes below stay reserved.
 
+**M5 amendment (KBN-96):** the login door joined the surface — `POST
+/auth/login` in the actors router, the module that owns the `humans` table
+(08-auth shapes the mechanism): the ask `{name, password}`, correct credentials
+set the session cookie, wrong ones refuse `BAD_CREDENTIALS` — the Conventions
+entry above — without naming which half failed. The session cookie
+authenticates the UI's REST doors alongside the pasted bearer, which keeps
+working unchanged: the routes the page calls authenticate through
+`actors.service.authenticate_ui` — the cookie first, the bearer after, one rule
+for whichever credential the request carries — and the `Authorization` header
+is optional there, because the cookie can carry the auth alone. The MCP door
+stays bearer-only: the cookie never authenticates a board tool call, and the
+verifier is unchanged. The Job-services routes below stay `jobs:*`-token-only —
+their contract is token-scoped. The routes the page does not call (`/whoami`,
+the projects reads, `/cards/{key}/comments`, `/attempts/{ref}`, the
+branch-ledger read) stay bearer-only; a UI card that grows a fetch onto one
+extends the set. The sentence above — the UI runs behind token auth without
+login — is the single-user state the cookie joins: a deployment with no
+password set runs exactly as it did, and single-user mode stays first-class
+(08-auth).
+
 The *presentation* of a bearer is answered in `modules/actors/service.py:present`
 — who it authenticates as, which project scopes it reaches, its level and role per
 project, and its live leases — so `whoami` over MCP and `GET /whoami` over REST answer
@@ -131,7 +151,9 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
   name an id rather than guess: `UNKNOWN_ATTEMPT`, `UNKNOWN_JOB` (a job id the
   queue never made — the jobs routes' sibling of `UNKNOWN_ATTEMPT`, KBN-93),
   `UNKNOWN_ACTOR`, `UNKNOWN_PROJECT`, `UNKNOWN_TOKEN` (bearer the door could
-  not map to an actor), `SCOPE_DENIED` (valid token, does not reach that project),
+  not map to an actor), `BAD_CREDENTIALS` (the login door's refusal — the
+  name and password presented match no stored login in `humans.auth_hash`;
+  which half failed is never named, KBN-96), `SCOPE_DENIED` (valid token, does not reach that project),
   `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
   collides with state already recorded — duplicate name, self-referencing
   branch base, a link that would duplicate or strand), `MALFORMED_ARGUMENT` (a

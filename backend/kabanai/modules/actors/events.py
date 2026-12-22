@@ -7,6 +7,7 @@ MODULE = "actors"
 EMITS = frozenset(
     {
         "actor.registered",
+        "actor.password_set",
         "agent.status_changed",
         "member.joined",
         "token.issued",

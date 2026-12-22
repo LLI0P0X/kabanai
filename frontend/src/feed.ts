@@ -1,13 +1,17 @@
 // The live feed (docs/08 "Live updates", docs/09 Stack): the per-project SSE
 // stream `GET /projects/{ref}/events/stream?after=<cursor>`, read with `fetch`
 // and a `ReadableStream` rather than native `EventSource` — the recorded
-// reading on KBN-82 (filing picture 2): the endpoint requires an
-// `Authorization` header and `EventSource` cannot set headers, and a token
+// reading on KBN-82 (filing picture 2): the endpoint carries the bearer on
+// an `Authorization` header that `EventSource` cannot set, and a token
 // query parameter is refused thinking — a token in a URL lands in access logs
-// and proxies. The page parses the SSE frames itself and reconnects with the
+// and proxies. Since KBN-96 the endpoint also answers the login door's
+// session cookie, which rides the request either way (docs/08 Auth). The
+// page parses the SSE frames itself and reconnects with the
 // `events.id` cursor, so a reconnect never re-asks for what it already saw
 // (the backend's subscribe-before-backlog + duplicate-drop is what makes that
 // safe; `tests/test_sse_outbox.py` and `tests/test_ui_live_board.py` pin it).
+
+import { authHeaders } from "./api";
 
 /** One feed row: the audit row the stream carries, as far as the page reads it.
  *  The id is the cursor (`events.id`); the type is what the board invalidates
@@ -146,7 +150,10 @@ export function subscribeFeed(options: FeedOptions): () => void {
         const response = await fetch(
           `/projects/${encodeURIComponent(options.ref)}/events/stream?after=${cursor}`,
           {
-            headers: { Authorization: `Bearer ${options.token}` },
+            // The paste path's bearer, or nothing in session mode — the
+            // login door's cookie rides the request (docs/08 Auth, KBN-96;
+            // `authHeaders` is the one spelling of the choice).
+            headers: authHeaders(options.token),
             signal: controller.signal,
           },
         );

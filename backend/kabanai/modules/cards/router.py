@@ -3,13 +3,16 @@
 The web UI reads the board here, and since KBN-83 the three verbs docs/08 names
 as human card actions write through this router too: the drag between columns
 (`move_stage`), the flag ask (`flag_card`) and the subtask mint
-(`create_subtask`). A door holds no rule of its own — it authenticates the
-bearer through the same `authenticate` the MCP door uses, scoped by the project
-the card lives in, opens the same `transaction` the MCP handler opens, and calls
+(`create_subtask`). A door holds no rule of its own — the page's doors
+authenticate through `actors.service.authenticate_ui`, the session cookie first
+and the pasted bearer after (docs/08 Auth, KBN-96), scoped by the project the
+card lives in — opens the same `transaction` the MCP handler opens, and calls
 the same service function with the resolved actor id, so the same validation
 answers whichever door carries the ask and a refusal propagates to the app's one
 403 renderer with the service's own code unchanged (docs/06, Two doors one
-service layer, M3 amendment). The rest of the surface stays read-only.
+service layer, M3 amendment). The comments read is not a door of the page (the
+Activity tab reads the project feed, KBN-84) and stays bearer-only; the rest of
+the surface stays read-only.
 """
 
 from __future__ import annotations
@@ -17,12 +20,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, ConfigDict
 
 from ...core.db import readonly, transaction
+from ...core.session import SESSION_COOKIE
 from ...core.tokens import bearer_presentation
-from ..actors.service import authenticate
+from ..actors.service import authenticate, authenticate_ui
 from ..projects.service import project_id as project_scope
 from .service import board_rows, comments, find_card, flag
 from .service import create_subtask as mint_subtask
@@ -70,7 +74,8 @@ class SubtaskAsk(BaseModel):
 @router.get("/projects/{ref}/cards")
 async def board_cards(
     ref: str,
-    authorization: str = Header(...),
+    request: Request,
+    authorization: str = Header(default=""),
     stage: str | None = None,
 ) -> list[dict[str, Any]]:
     """Cards of one project, optionally narrowed to a stage (docs/04 stages).
@@ -81,23 +86,32 @@ async def board_cards(
     service call the page goes through. The extension **extends this
     projection** and is not a sibling route (KBN-82's recorded shape: the page's
     route is pinned by `tests/test_ui_skeleton.py`, and docs/08 names one board
-    surface).
+    surface). The page's door: the session cookie first, the pasted bearer
+    after (`authenticate_ui`, docs/08 Auth, KBN-96).
     """
 
     async with readonly() as conn:
         scope = await project_scope(conn, ref)
-        who = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=scope
+        who = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=scope,
         )
         return await board_rows(conn, project_ref=ref, stage=stage, viewer=who)
 
 
 @router.get("/cards/{key}")
-async def one_card(key: str, authorization: str = Header(...)) -> dict[str, Any]:
+async def one_card(
+    key: str, request: Request, authorization: str = Header(default="")
+) -> dict[str, Any]:
     async with readonly() as conn:
         card = await find_card(conn, key)
-        await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=card.project_id,
         )
         return card.model_dump(mode="json")
 
@@ -120,7 +134,7 @@ async def card_comments(
 
 @router.post("/cards/{key}/move")
 async def move_stage(
-    key: str, ask: MoveAsk, authorization: str = Header(...)
+    key: str, ask: MoveAsk, request: Request, authorization: str = Header(default="")
 ) -> dict[str, Any]:
     """The drag between columns (docs/08 Board): `move_stage` at the human door.
 
@@ -135,8 +149,11 @@ async def move_stage(
 
     async with transaction() as conn:
         card = await find_card(conn, key)
-        actor = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        actor = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=card.project_id,
         )
         moved = await move_card(
             conn, card_ref=key, actor_id=actor.id, to_stage=ask.to, reason=ask.reason
@@ -146,7 +163,7 @@ async def move_stage(
 
 @router.post("/cards/{key}/flag")
 async def flag_card(
-    key: str, ask: FlagAsk, authorization: str = Header(...)
+    key: str, ask: FlagAsk, request: Request, authorization: str = Header(default="")
 ) -> dict[str, Any]:
     """The flag ask at the human door (docs/08 Card detail: flag/unflag
     `needs_human`).
@@ -161,8 +178,11 @@ async def flag_card(
 
     async with transaction() as conn:
         card = await find_card(conn, key)
-        actor = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        actor = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=card.project_id,
         )
         flagged = await flag(
             conn, card_ref=key, actor_id=actor.id, set=ask.set, clear=ask.clear
@@ -172,7 +192,7 @@ async def flag_card(
 
 @router.post("/cards/{key}/subtasks")
 async def create_subtask(
-    key: str, ask: SubtaskAsk, authorization: str = Header(...)
+    key: str, ask: SubtaskAsk, request: Request, authorization: str = Header(default="")
 ) -> dict[str, Any]:
     """The subtask mint at the human door (docs/08 Card detail: split into
     subtasks).
@@ -185,8 +205,11 @@ async def create_subtask(
 
     async with transaction() as conn:
         card = await find_card(conn, key)
-        actor = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        actor = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=card.project_id,
         )
         row = await mint_subtask(
             conn,

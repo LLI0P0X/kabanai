@@ -31,6 +31,7 @@ from .modules.actors.service import (
     add_human,
     issue_token,
     present,
+    set_password,
 )
 from .modules.attempts.service import (
     claim as claim_attempt,
@@ -325,6 +326,11 @@ class _Parser:
         add.add_argument("--lang", default=DEFAULT_LANG)
         add.add_argument("--role", default="member")
 
+        pwd = self.group("human").add_parser("password")
+        pwd.add_argument("name")
+        pwd.add_argument("--project", required=True)
+        pwd.add_argument("--password", required=True)
+
         add = self.group("agent").add_parser("add")
         add.add_argument("name")
         add.add_argument("--project", required=True)
@@ -504,6 +510,25 @@ async def _human_add(conn, args: argparse.Namespace) -> object:
         role=args.role,
     )
     return {"actor": member.actor_id, "role": member.role}
+
+
+async def _human_password(conn, args: argparse.Namespace) -> object:
+    """The human-side password door (docs/08 Auth, KBN-96): set a human's login password.
+
+    The verb hashes before the write — `actors.service.set_password` runs the
+    stdlib KDF under the named `auth.*` settings, and the humans row carries
+    the hash only: the plaintext exists in this process's ask and nowhere
+    stored — in the one transaction the dispatcher opens, with the
+    `actor.password_set` event. The answer names the actor and never the hash.
+    """
+
+    row = await set_password(
+        conn,
+        project_id=(await find_project(conn, args.project)).id,
+        actor_ref=args.name,
+        password=args.password,
+    )
+    return {"actor": row.actor_id, "name": args.name}
 
 
 async def _agent_add(conn, args: argparse.Namespace) -> object:
@@ -913,6 +938,7 @@ async def _events_show(conn, args: argparse.Namespace) -> object:
 VERBS: dict[tuple[str, str], Callable] = {
     ("project", "add"): _project_add,
     ("human", "add"): _human_add,
+    ("human", "password"): _human_password,
     ("agent", "add"): _agent_add,
     ("token", "issue"): _token_issue,
     ("token", "whoami"): _token_whoami,

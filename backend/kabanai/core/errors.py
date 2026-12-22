@@ -121,6 +121,19 @@ class RejectionCode(StrEnum):
     `UNKNOWN_PROJECT` for a board the caller never opened. Only the migration
     builds a board; a refused open never creates the file or its parent
     directory, and no verb upgrades a board to make itself answer.
+
+    `BAD_CREDENTIALS` joined the list on 2026-12-22 (KBN-96), named by the
+    docs/06 Conventions entry before any service answered with it — the
+    `NO_JOB` shape of a reservation or a hole filled when the mechanism
+    lands: the login door's refusal, the name and password presented matching
+    no stored login in `humans.auth_hash`. It refuses one act and names no
+    half: an unknown name, an agent name, a human with no password set and a
+    wrong password all answer the same code with the same message, because a
+    refusal that said which half failed would be a user-existence oracle (the
+    card's recorded reading). A stored stamp that will not parse refuses the
+    same way — the column carries text, and text that names no verifiable
+    hash verifies nothing (`core/passwords.py` answers False, never a
+    traceback).
     """
 
     NO_TASK = "NO_TASK"
@@ -138,6 +151,7 @@ class RejectionCode(StrEnum):
     BUDGET = "BUDGET"
     NOT_IMPLEMENTED = "NOT_IMPLEMENTED"
     UNKNOWN_TOKEN = "UNKNOWN_TOKEN"
+    BAD_CREDENTIALS = "BAD_CREDENTIALS"
     UNKNOWN_PROJECT = "UNKNOWN_PROJECT"
     UNKNOWN_ACTOR = "UNKNOWN_ACTOR"
     ROLE_REQUIRED = "ROLE_REQUIRED"
@@ -166,6 +180,7 @@ UNKNOWN_LABEL = RejectionCode.UNKNOWN_LABEL
 BUDGET = RejectionCode.BUDGET
 NOT_IMPLEMENTED = RejectionCode.NOT_IMPLEMENTED
 UNKNOWN_TOKEN = RejectionCode.UNKNOWN_TOKEN
+BAD_CREDENTIALS = RejectionCode.BAD_CREDENTIALS
 UNKNOWN_PROJECT = RejectionCode.UNKNOWN_PROJECT
 UNKNOWN_ACTOR = RejectionCode.UNKNOWN_ACTOR
 ROLE_REQUIRED = RejectionCode.ROLE_REQUIRED

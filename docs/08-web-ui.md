@@ -77,13 +77,42 @@ polling. SSE is also how a human watches an attempt "go live": transcript
 tail is **not** streamed through the board (transcripts are files —
 05-runner); the UI links to the file path and, M3+, adds a simple tailer.
 
-## Auth (schema now, UI later)
+## Auth
 
-Session cookie + login will use `humans.auth_hash`; until the UI exists the
-single human actor is provisioned via CLI (`kabanai human add`) and the UI
-runs behind it without login — a single-user deployment is a first-class
-supported mode. API/MCP auth is always token-based (03-ddl defines the
-`api_tokens` table; 03-notes names the `jobs:*` scope vocabulary).
+The login door is `POST /auth/login` (`{name, password}`, the actors router —
+the module that owns the `humans` table): correct credentials set a session
+cookie, wrong ones are refused `BAD_CREDENTIALS` (06-conventions) without
+naming which half failed — an unknown name, an agent name, a human with no
+password set and a wrong password all answer the same body, because a refusal
+that said which half failed would be a user-existence oracle.
+
+The password is set at the terminal: `kabanai human password <name> --project
+<ref> --password <text>` hashes it before the write — the stdlib KDF is PBKDF2
+(`hashlib.pbkdf2_hmac`); the algorithm, the iteration count and the salt width
+are named keys (`auth.hash_algorithm`, `auth.hash_iterations`, `auth.salt_bytes`,
+09-config) — into `humans.auth_hash`, and the row carries the hash only, never
+plaintext. The write is one transaction with an `actor.password_set` event
+(the humans row is global; the event carries the project the act was named in,
+03-notes). A stored hash is self-describing (algorithm, iterations, salt), so
+moving a key re-hashes only new writes and never locks an existing one out.
+
+The session cookie is signed — HMAC-SHA256 over `auth.session_secret` (09-config:
+unset, the server generates one at startup and holds it in process memory, so a
+restart ends every session and a multi-process deployment names the key) —
+`HttpOnly`, `SameSite=Lax`, `Path=/`, and a session cookie: it dies with the
+browser. It carries the actor's id, never the password or the hash. It
+authenticates the UI's REST doors — the routes the page calls — alongside the
+pasted bearer, which keeps working unchanged; it never authenticates an MCP
+tool call (API/MCP auth is always token-based: 03-ddl defines the `api_tokens`
+table; 03-notes names the `jobs:*` scope vocabulary), and the jobs routes stay
+`jobs:*`-token-only.
+
+Single-user mode stays first-class: a deployment with no password set runs
+exactly as it did — the single human actor is provisioned via CLI (`kabanai
+human add`), the UI runs behind it without login, and the paste-bearer path is
+untouched. The page's prompt screen carries both ways in: the login form
+(name + password) and the paste-token form. Invitations are deferred until
+needed (10-M5): no verb, no route.
 
 ### Future (not MVP): approval inbox
 

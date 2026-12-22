@@ -116,6 +116,17 @@ body {
   box-sizing: border-box;
 }
 
+/* The login door's prompt (KBN-96): one card, two ways in — the login form
+   over the paste form. Layout only, the same rule the board's chrome was
+   built under. */
+.prompt form + form {
+  margin-top: 1rem;
+}
+
+.prompt-error {
+  color: crimson;
+}
+
 .board-state {
   padding: 1rem;
 }

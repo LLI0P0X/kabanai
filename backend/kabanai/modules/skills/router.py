@@ -8,8 +8,9 @@ both doors (KBN-88's amendment to docs/06): the MCP tool `get_skills` and the
 REST sibling `GET /projects/{ref}/skills`, the Skills page's list read — the
 sibling answering from the same `skills.service.read` call in the tool's field
 set, bare (the registry precedent `GET /projects/{ref}/agents`), with no role
-gate (registry and board reads carry none). A door authenticates the bearer
-through the same `authenticate` scoped by the project, opens the same
+gate (registry and board reads carry none). A door authenticates through
+`actors.service.authenticate_ui` — the session cookie first, the pasted bearer
+after (docs/08 Auth, KBN-96) — scoped by the project, opens the same
 `transaction` the MCP handler opens (a `readonly` connection for the read),
 calls the same service function with the resolved actor id, and lets a refusal
 propagate to the app's 403 renderer unchanged (docs/06, Two doors one service
@@ -21,12 +22,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, ConfigDict
 
 from ...core.db import readonly, transaction
+from ...core.session import SESSION_COOKIE
 from ...core.tokens import bearer_presentation
-from ..actors.service import authenticate
+from ..actors.service import authenticate_ui
 from ..projects.service import find_project
 from .service import create as create_skill
 from .service import public_fields
@@ -58,7 +60,9 @@ class SkillUpdateAsk(BaseModel):
 
 
 @router.get("/projects/{ref}/skills")
-async def list_skills_route(ref: str, authorization: str = Header(...)) -> list[dict[str, Any]]:
+async def list_skills_route(
+    ref: str, request: Request, authorization: str = Header(default="")
+) -> list[dict[str, Any]]:
     """The library's read at the REST sibling (docs/06 `get_skills`, KBN-88).
 
     The Skills page's list read: the same `skills.service.read` call the MCP
@@ -75,8 +79,11 @@ async def list_skills_route(ref: str, authorization: str = Header(...)) -> list[
 
     async with readonly() as conn:
         project = await find_project(conn, ref)
-        await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=project.id
+        await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=project.id,
         )
         rows = await read_library(conn, project_ref=ref)
         return [public_fields(row) for row in rows]
@@ -84,7 +91,7 @@ async def list_skills_route(ref: str, authorization: str = Header(...)) -> list[
 
 @router.post("/projects/{ref}/skills")
 async def create_skill_route(
-    ref: str, ask: SkillCreateAsk, authorization: str = Header(...)
+    ref: str, ask: SkillCreateAsk, request: Request, authorization: str = Header(default="")
 ) -> dict[str, Any]:
     """The skills library's create at the human door (docs/08 Skills).
 
@@ -98,8 +105,11 @@ async def create_skill_route(
 
     async with transaction() as conn:
         project = await find_project(conn, ref)
-        actor = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=project.id
+        actor = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=project.id,
         )
         row = await create_skill(
             conn, project_ref=ref, name=ask.name, content=ask.content, actor_id=actor.id
@@ -109,7 +119,11 @@ async def create_skill_route(
 
 @router.put("/projects/{ref}/skills/{name}")
 async def update_skill_route(
-    ref: str, name: str, ask: SkillUpdateAsk, authorization: str = Header(...)
+    ref: str,
+    name: str,
+    ask: SkillUpdateAsk,
+    request: Request,
+    authorization: str = Header(default=""),
 ) -> dict[str, Any]:
     """The skills library's update at the human door (docs/08 Skills).
 
@@ -123,8 +137,11 @@ async def update_skill_route(
 
     async with transaction() as conn:
         project = await find_project(conn, ref)
-        actor = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=project.id
+        actor = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=project.id,
         )
         row = await update_skill(
             conn, project_ref=ref, name=name, content=ask.content, actor_id=actor.id

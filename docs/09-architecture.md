@@ -168,6 +168,18 @@ to be big enough that a real handoff *waits* instead of erroring, and small
 enough that a wedged writer surfaces as a refusal inside one tool call rather
 than a hung session. Expired, it answers `BUSY` (06-conventions) carrying the
 timeout that ran out;
+`auth.hash_algorithm` (`sha256`), `auth.hash_iterations` (600000) and
+`auth.salt_bytes` (16) — how a human password is hashed before it lands in
+`humans.auth_hash` (08-auth, KBN-96): the stdlib KDF is PBKDF2
+(`hashlib.pbkdf2_hmac`), `hash_algorithm` the digest name it runs with,
+`hash_iterations` its work factor, `salt_bytes` the width of the per-password
+salt. A stored hash is self-describing (algorithm, iterations, salt), so
+moving a key re-hashes only new writes and never locks an existing one out;
+`auth.session_secret` (—) — the key the session cookie is signed with
+(08-auth): unset, the server generates one at startup and holds it in process
+memory, so a restart ends every session and a multi-process deployment names
+the key. The humans table is global (03-ddl: no project column), so the group
+is server-scoped like the keys above, not a project key;
 `core.limits.FALLBACK_CHARS_PER_TOKEN` (4) — the divisor of the model-free
 count used when a project configures no tokenizer: `ceil(chars / 4)`, a width
 guard. It rounds the **division** up, not the token count, so it is not an

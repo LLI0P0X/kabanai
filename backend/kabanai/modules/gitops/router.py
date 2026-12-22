@@ -5,23 +5,27 @@ over MCP, and since KBN-83 a report rides the human door too — the
 mark-merged form (docs/08 Card detail, 07-merging) is the human-side writer
 for merges done by hand in plain git. `link_branch` keeps its current doors.
 Nothing in this module runs git (task.md §1): the ledger holds branch state
-as reported by whoever worked on the card. A door authenticates the bearer
-through the same `authenticate` scoped by the card's project, opens the same
-`transaction` the MCP handler opens, calls the same service function with the
-resolved actor id, and lets a refusal propagate to the app's 403 renderer
-unchanged (docs/06, Two doors one service layer, M3 amendment).
+as reported by whoever worked on the card. The page's door here (the
+mark-merged form) authenticates through `actors.service.authenticate_ui` —
+the session cookie first, the pasted bearer after (docs/08 Auth, KBN-96) —
+scoped by the card's project, opens the same `transaction` the MCP handler
+opens, calls the same service function with the resolved actor id, and lets a
+refusal propagate to the app's 403 renderer unchanged (docs/06, Two doors one
+service layer, M3 amendment). The ledger read is not a door of the page and
+stays bearer-only.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, ConfigDict
 
 from ...core.db import readonly, transaction
+from ...core.session import SESSION_COOKIE
 from ...core.tokens import bearer_presentation
-from ..actors.service import authenticate
+from ..actors.service import authenticate, authenticate_ui
 from ..cards.service import find_card
 from .service import ledger
 from .service import report as report_of
@@ -57,7 +61,7 @@ async def card_branches(key: str, authorization: str = Header(...)) -> list[dict
 
 @router.post("/cards/{key}/branches")
 async def report_branch_state(
-    key: str, ask: BranchAsk, authorization: str = Header(...)
+    key: str, ask: BranchAsk, request: Request, authorization: str = Header(default="")
 ) -> dict[str, Any]:
     """The mark-merged form at the human door (docs/08, 07-merging):
     `report_branch_state`.
@@ -72,8 +76,11 @@ async def report_branch_state(
 
     async with transaction() as conn:
         card = await find_card(conn, key)
-        actor = await authenticate(
-            conn, presentation=bearer_presentation(authorization), project_id=card.project_id
+        actor = await authenticate_ui(
+            conn,
+            session=request.cookies.get(SESSION_COOKIE),
+            presentation=bearer_presentation(authorization),
+            project_id=card.project_id,
         )
         row = await report_of(
             conn,

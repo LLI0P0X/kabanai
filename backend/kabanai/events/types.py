@@ -35,6 +35,15 @@ class _ActorRegistered(BaseModel):
     name: StrictStr
 
 
+class _ActorPasswordSet(BaseModel):
+    """The password write's feed copy (docs/08 Auth, KBN-96): the actor whose
+    `humans.auth_hash` changed. The payload carries the id and nothing else —
+    never the hash, never the plaintext: an event row is the feed copy of a
+    fact, and the fact here is that a password was set, not what it was."""
+
+    actor_id: StrictStr
+
+
 class _AgentStatusChanged(BaseModel):
     name: StrictStr
     from_status: StrictStr
@@ -200,6 +209,7 @@ _REGISTRATION: tuple[tuple[str, str, Any], ...] = (
     ("project.created", "projects", _ProjectCreated),
     ("project.settings_updated", "projects", _ProjectSettingsUpdated),
     ("actor.registered", "actors", _ActorRegistered),
+    ("actor.password_set", "actors", _ActorPasswordSet),
     ("agent.status_changed", "actors", _AgentStatusChanged),
     ("member.joined", "actors", _MemberJoined),
     ("token.issued", "actors", _TokenIssued),

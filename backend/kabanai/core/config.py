@@ -179,6 +179,29 @@ class Serving(BaseModel):
     static_dir: str = "frontend/dist"
 
 
+class Auth(BaseModel):
+    """Server-scoped: the human login's named settings (docs/08 Auth, KBN-96).
+
+    How a password is hashed before it lands in `humans.auth_hash` — the stdlib
+    KDF is PBKDF2 (`hashlib.pbkdf2_hmac`), `hash_algorithm` the digest name it
+    runs with, `hash_iterations` its work factor, `salt_bytes` the width of the
+    per-password salt — and `session_secret`, the key the session cookie is
+    signed with (docs/08 Auth: unset, the server generates one at startup and
+    holds it in process memory, so a restart ends every session and a
+    multi-process deployment names the key). A stored hash carries its own
+    algorithm, iterations and salt, so moving a key re-hashes only new writes
+    and never locks an existing hash out. The humans table is global (docs/03:
+    no project column), so these are server-scoped like the housekeeping and
+    serving keys, not project keys.
+    """
+
+    model_config = CLOSED
+    hash_algorithm: str = "sha256"
+    hash_iterations: int = 600000
+    salt_bytes: int = 16
+    session_secret: str | None = None
+
+
 class DocDrift(BaseModel):
     """The repository-side doc-drift checker (docs/09-external-work-services, KBN-12).
 
@@ -263,6 +286,7 @@ class SystemSettings(BaseModel):
     worker: Worker = Worker()
     serving: Serving = Serving()
     database: Database = Database()
+    auth: Auth = Auth()
     doc_drift: DocDrift = DocDrift()
 
 

@@ -23,8 +23,10 @@ from typing import Any
 from ...core.config import resolve_system_settings
 from ...core.dtime import expired, now_text, plus_minutes
 from ...core.errors import (
+    BAD_CREDENTIALS,
     CONFLICT,
     ILLEGAL_MOVE,
+    MALFORMED_ARGUMENT,
     ROLE_REQUIRED,
     SCOPE_DENIED,
     UNKNOWN_ACTOR,
@@ -32,6 +34,8 @@ from ...core.errors import (
     UNKNOWN_TOKEN,
     reject,
 )
+from ...core.passwords import hash_password, verify_password
+from ...core.session import verify_session
 from ...core.tokens import (
     JOBS_SCOPE,
     PROJECT_SCOPE,
@@ -57,6 +61,7 @@ from .models import (
 from .repo import (
     find_actor,
     find_agent,
+    find_human,
     find_member,
     find_token,
     insert_actor,
@@ -68,6 +73,7 @@ from .repo import (
     live_tokens_for,
     revoke_token,
     touch_agent,
+    update_auth_hash,
 )
 
 
@@ -286,17 +292,158 @@ async def authenticate(
             f"project {project_id} is not one of them",
             legal=project_scopes_of(scopes),
         )
-    if roles is not None:
-        if project_id is None:
-            raise reject(ROLE_REQUIRED, "a role check needs the project the call acts on")
-        member = await find_member(conn, project_id=project_id, actor_id=actor_row.id)
-        if member is None or member.role not in roles:
-            raise reject(
-                ROLE_REQUIRED,
-                f"{actor_row.name} needs one of roles {sorted(roles)} on this project",
-                legal=sorted(roles),
-            )
+    await _role_check(conn, project_id=project_id, roles=roles, actor_row=actor_row)
     return actor_row
+
+
+async def _role_check(
+    conn,
+    *,
+    project_id: str | None,
+    roles: set[str] | None,
+    actor_row: ActorRow,
+) -> None:
+    """The role gate, one guard below every credential that reaches a door.
+
+    Extracted from `authenticate` (KBN-96) so the session-cookie path runs the
+    very same gate rather than a copy that could drift: a door that gates
+    roles gates whoever authenticated it, bearer or cookie alike.
+    """
+
+    if roles is None:
+        return
+    if project_id is None:
+        raise reject(ROLE_REQUIRED, "a role check needs the project the call acts on")
+    member = await find_member(conn, project_id=project_id, actor_id=actor_row.id)
+    if member is None or member.role not in roles:
+        raise reject(
+            ROLE_REQUIRED,
+            f"{actor_row.name} needs one of roles {sorted(roles)} on this project",
+            legal=sorted(roles),
+        )
+
+
+async def set_password(conn, *, project_id: str, actor_ref: str, password: str) -> HumanRow:
+    """The password write (docs/08 Auth, KBN-96): hash before the write, one transaction.
+
+    The humans table is the actors module's, so the write is this service's
+    over `repo.update_auth_hash` — the verb hashes (`core/passwords.py`, the
+    stdlib KDF under the named `auth.*` settings) and the row carries the hash
+    only: the plaintext exists in the caller's ask and nowhere stored, at no
+    point. The event is the feed copy of the fact (03-notes: every event row
+    is project-scoped, the humans row global), and the row, the event and the
+    commit are one transaction — the door's.
+    """
+
+    actor_row = await actor(conn, actor_ref)
+    if actor_row.kind != "human":
+        raise reject(
+            UNKNOWN_ACTOR,
+            f"{actor_row.name} is an agent; only humans carry a login password",
+            details={"kind": actor_row.kind},
+        )
+    if not password:
+        raise reject(
+            MALFORMED_ARGUMENT,
+            "the password is empty; a login needs a password to match",
+            details={"field": "password"},
+        )
+    human = await find_human(conn, actor_row.id)
+    if human is None:
+        raise reject(UNKNOWN_ACTOR, f"{actor_row.name} is a human with no humans row")
+    stored = hash_password(password)
+    await update_auth_hash(conn, actor_id=actor_row.id, auth_hash=stored)
+    await publish(
+        conn,
+        module=MODULE,
+        type="actor.password_set",
+        project_id=project_id,
+        actor_id=actor_row.id,
+        payload={"actor_id": actor_row.id},
+    )
+    return HumanRow.model_validate({**human.model_dump(), "auth_hash": stored})
+
+
+async def login(conn, *, name: str, password: str) -> ActorRow:
+    """The login door's credential check (docs/08 Auth, KBN-96).
+
+    One code for every failure and no leak of which half failed: an unknown
+    name, an agent name, a human with no password set and a wrong password all
+    answer `BAD_CREDENTIALS` with the same message, because a refusal that
+    said which half failed would be a user-existence oracle (the card's
+    recorded reading). A success mints nothing here — the cookie is the door's
+    answer, signed from the actor this returns; the check itself writes no row
+    and publishes no event (a login changes no board fact).
+    """
+
+    message = "the name and password did not match any stored login"
+    actor_row = await find_actor(conn, name)
+    if actor_row is None or actor_row.kind != "human":
+        raise reject(BAD_CREDENTIALS, message)
+    human = await find_human(conn, actor_row.id)
+    if human is None or human.auth_hash is None:
+        raise reject(BAD_CREDENTIALS, message)
+    if not verify_password(password, human.auth_hash):
+        raise reject(BAD_CREDENTIALS, message)
+    return actor_row
+
+
+async def authenticate_ui(
+    conn,
+    *,
+    session: str | None,
+    presentation: str,
+    project_id: str | None = None,
+    roles: set[str] | None = None,
+) -> ActorRow:
+    """The UI's REST doors: the session cookie first, then the pasted bearer (docs/08 Auth, KBN-96).
+
+    One rule for whichever credential the request carries, below every UI door:
+    a cookie that presents an actor authenticates it (the role gate runs on it
+    exactly as on a bearer), a cookie that presents nobody — a value that does
+    not verify, one naming an actor the board never made — falls through to
+    the bearer, and the bearer path's own refusal answers when that carries
+    nothing either. The bearer keeps working unchanged: the paste path of a
+    single-user deployment is untouched.
+    """
+
+    if session:
+        who = await authenticate_session(
+            conn, session=session, project_id=project_id, roles=roles
+        )
+        if who is not None:
+            return who
+    return await authenticate(
+        conn, presentation=presentation, project_id=project_id, roles=roles
+    )
+
+
+async def authenticate_session(
+    conn,
+    *,
+    session: str,
+    project_id: str | None = None,
+    roles: set[str] | None = None,
+) -> ActorRow | None:
+    """The actor a session cookie presents, or None when it presents nobody.
+
+    The signature is the cookie's own (std lib HMAC over `auth.session_secret`,
+    `core/session.py`); what it authenticates is the actor row it names. The
+    project-scope check a bearer carries is not run here: a cookie names an
+    actor, not a scope set, and the docs name no session-scope rule — the
+    narrower reading authenticates the actor and leaves project scoping to the
+    route's own project (the card's recorded reading, KBN-96). The role gate
+    is not new and does run: `_role_check`, the guard `authenticate` runs.
+    """
+
+    actor_id = verify_session(session)
+    if actor_id is None:
+        return None
+    who = await find_actor(conn, actor_id)
+    if who is None:
+        return None
+    await _role_check(conn, project_id=project_id, roles=roles, actor_row=who)
+    return who
 
 
 async def present(
