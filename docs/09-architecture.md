@@ -566,13 +566,28 @@ prose for humans.
   runner-less MVP (07-merging). The board server itself holds
   no git-host credentials — only the agent hosts do (in the MVP, the
   developer's own git credentials).
-- Devops execution is post-MVP. When it opens: dedicated unprivileged
-  user + **targeted `sudo` via the agent CLI's permission allowlist**
-  (specific commands in settings.json, never blanket root);
-  `verification` commands as the safety net; `risk=high` → human gate.
-  A dangerous-command approval bridge (agent prompts surfaced in the web
-  UI for human approve/deny) is the alternative/companion to static
-  allowlists — candidate, not MVP (10). Full sandboxing out of v1 scope.
+- Devops execution is post-MVP, and what opening it means is shaped
+  (KBN-95). The board's half already exists — measured, and walked on a
+  repoless devops card by `tests/test_devops_card.py`: a success report
+  must name every declared `verification` command before the attempt
+  closes (`INCOMPLETE_VERIFICATION`, `modules/attempts/service.py`);
+  `review_queue` entry refuses a report whose declared commands did not
+  pass as reported (`modules/cards/service.py`); `risk=high` refuses an
+  agent reviewer with `ROLE_REQUIRED` carrying `details.risk` — the
+  human gate (`modules/reviews/service.py`, 02-reviews); and the
+  reviewer re-runs the declared commands (07-gate). The host-side half
+  ships as an artifact, never server code: `deploy/devops-allowlist/` —
+  the agent CLI's permission-allowlist template (**targeted `sudo`**:
+  specific commands in settings.json, never blanket root; the test
+  suite's grep leg refuses a blanket line shipping in it) and the
+  dedicated-unprivileged-user setup notes. The server never reads,
+  installs or executes the artifact — the allowlist is consumed by the
+  agent CLI on the host — and the pool shape is the one 05 already
+  draws: devops pools differ only by `domains`, `allowed_tools` and
+  concurrency (05-agent-configuration). A dangerous-command approval
+  bridge (agent prompts surfaced in the web UI for human approve/deny)
+  is the alternative/companion to static allowlists — candidate, not
+  MVP (10). Full sandboxing out of v1 scope.
 
 ## Backups
 

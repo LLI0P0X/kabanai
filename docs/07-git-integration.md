@@ -220,3 +220,29 @@ terminal). kabanai builds no session dispatch of its own.
 the work belongs and lets ops cards route to agents whose pool covers that
 host. Same stages, same debriefs — an agent deploying a migration is
 reviewed like code, with `risk=high` forcing a human.
+
+The host-side half of that contract ships as an artifact (KBN-95):
+`deploy/devops-allowlist/` — the agent CLI's permission-allowlist
+template (targeted `sudo` entries for specific commands, never
+blanket root) and the dedicated-unprivileged-user setup notes. The
+board holds none of it: the server never reads or executes the
+artifact, and 09-security shapes what opening devops execution means.
+The board-side gates the definition of done leans on are built, and
+`tests/test_devops_card.py` walks them on a repoless devops card: the
+close refuses a success report that does not name every declared
+command (`INCOMPLETE_VERIFICATION`, 06-tools), `review_queue` entry
+refuses one whose declared commands did not pass as reported
+(02-rules), the reviewer re-runs the commands (07-gate), and
+`risk=high` refuses an agent reviewer with `ROLE_REQUIRED`
+(02-reviews).
+
+One fact the repoless walk faces, named here rather than resolved
+(KBN-95): a card with no repo has no branch to merge, and the `done`
+gate reads the ledger with the `spike` label as its only exemption
+(07-branch-policy) — so a repoless devops card that passes its human
+review cannot move to `done`, and its pass filing stops at that gate.
+The walk such a card owes ends at the attempt lifecycle +
+`review_queue` + the human review. A shaped `done` path for repoless
+cards — a domain/label-conditioned exemption, a documented operator
+path, or an open question — is left open: KBN-95 recorded the choice
+and did not widen the gate.

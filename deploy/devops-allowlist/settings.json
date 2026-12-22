@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sudo nginx -t)",
+      "Bash(sudo nginx -s reload)",
+      "Bash(sudo systemctl status kaban-ops.service)",
+      "Bash(sudo systemctl restart kaban-ops.service)",
+      "Bash(sudo systemctl daemon-reload)",
+      "Bash(sudo journalctl -u kaban-ops.service:*)",
+      "Bash(curl -sf localhost/healthz)",
+      "Bash(systemctl is-active kaban-ops.service)"
+    ]
+  }
+}

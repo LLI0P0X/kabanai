@@ -133,6 +133,15 @@ transcripts, budget caps per project (kill switch when cost/day exceeded).
    model in tokens of work — needs calibration runs on the real repos.
 2. Whether `verification` commands run in a container by default (devops
    cards can be destructive) — decide before opening devops execution.
+   Settled (KBN-95, 2026-12-22): on the host, exactly as the card
+   declares them — no container by default. The blast radius is bounded
+   by the two things 09-security already names: the permission allowlist
+   (specific commands, never blanket root — the template at
+   `deploy/devops-allowlist/`) and the dedicated unprivileged user, and
+   the reviewer re-runs every declared command (07-gate).
+   Container-by-default is recorded as a candidate, not built: the
+   verification record couples to no executor, and where the work
+   happens is the operator's choice (07-devops).
 3. Multi-agent on one card: currently forbidden (one lease). Revisit if
    L2 "plan agent" + L1 "execute agent" pairs prove worth it — would be a
    second lease *kind*, not a schema change.
