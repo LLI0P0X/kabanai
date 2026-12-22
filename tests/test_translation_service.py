@@ -464,6 +464,62 @@ async def test_the_providers_walk_their_wires_on_canned_transports() -> None:
 
 
 # --------------------------------------------------------------------------
+# The provider HTTP-error wrap (KBN-94 review finding 4): a transport that
+# refuses the connection lands as an honest fail, never a raw traceback
+# --------------------------------------------------------------------------
+
+
+class RefusingTransport(httpx.AsyncBaseTransport):
+    """The provider's door refuses the connection — the transport raises, and
+    the provider must wrap it into an honest ProviderError (finding 4)."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused by the endpoint", request=request)
+
+
+def test_a_provider_http_error_lands_as_an_honest_fail(
+    monkeypatch: pytest.MonkeyPatch, call: Any
+) -> None:
+    """The provider's transport raises httpx.ConnectError; the provider wraps
+    it into an honest ProviderError, the loop posts the fail with that text,
+    and the board charges to the cap — no raw traceback escapes the loop (the
+    drive completes at the empty queue instead of crashing on the
+    ConnectError). KBN-94 review finding 4."""
+
+    for name, value in {**MODE_ON, **MAX_ATTEMPTS_TWO}.items():
+        monkeypatch.setenv(name, value)
+    _project(call)
+    _refinement_card(call)
+    _edit(call, "the text to translate")
+    jobs_token = _jobs_token(call)
+
+    app = served_app()
+    settings = _settings(token=jobs_token)
+    client = _client(app, settings)
+    provider = ApiProvider(
+        model="m",
+        endpoint="http://api.test",
+        timeout_s=ServiceSettings().provider_timeout_s,
+        transport=RefusingTransport(),
+    )
+    sleeper = RecordingSleeper(raise_after=2)
+
+    asyncio.run(
+        _drive(run_service(client, settings, provider_factory=lambda _s: provider, sleeper=sleeper))
+    )
+
+    rows = asyncio.run(_jobs("KBN-1"))
+    assert rows[0].status == "failed" and rows[0].attempts == 2, (
+        "the board charged the fails to the cap"
+    )
+    assert "unreachable" in str(rows[0].error), (
+        "the honest ProviderError text landed, not a raw ConnectError traceback"
+    )
+    failed_events = asyncio.run(_events("KBN-1", "job.failed"))
+    assert [payload["attempts"] for _t, payload in failed_events] == [1, 2]
+
+
+# --------------------------------------------------------------------------
 # Acceptance 3: failure-retries-honestly (the fail leg to the cap)
 # --------------------------------------------------------------------------
 
@@ -571,6 +627,79 @@ def test_a_result_after_the_lease_died_is_surfaced_and_moved_on(
     assert sleeper.calls == [7, 7], "the loop moved on: it claimed again after the conflict"
 
 
+def test_a_fail_after_the_lease_died_is_surfaced_and_the_job_still_fails_at_the_cap(
+    monkeypatch: pytest.MonkeyPatch, call: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The fail-leg CONFLICT (KBN-94 review finding 3): the lease dies mid-work
+    (aged + swept, the job re-queued), the fail post is answered CONFLICT — the
+    loop surfaces it (logs) and moves on, re-claims, charges cleanly, and lands
+    failed at the cap. The CONFLICT post consumed no charge: the board's
+    attempts count only the real fails, and the routine lease race between
+    replicas neither kills the service nor costs the job an attempt."""
+
+    for name, value in {**MODE_ON, **MAX_ATTEMPTS_TWO, **LEASE_WINDOW}.items():
+        monkeypatch.setenv(name, value)
+    _project(call)
+    _refinement_card(call)
+    _edit(call, "the text to translate")
+    jobs_token = _jobs_token(call)
+
+    app = served_app()
+    settings = _settings(token=jobs_token)
+    client = _client(app, settings)
+
+    aged = False
+
+    async def die_mid_work(lang: str) -> None:
+        """On the first translate: age the lease past its window and sweep it
+        back to the pool, so the fail post that follows is answered CONFLICT."""
+        nonlocal aged
+        if aged:
+            return
+        aged = True
+        real = dtime.now
+        monkeypatch.setattr(dtime, "now", lambda: real() + timedelta(minutes=2))
+        await housekeeping()  # The sweep re-queues the dead lease, no attempt charged.
+
+    class DyingProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def translate(
+            self, *, title: str, description: str, lang: str
+        ) -> TranslationResult:
+            self.calls += 1
+            await die_mid_work(lang)
+            raise ProviderError("the provider is unreachable")
+
+    provider = DyingProvider()
+
+    # The harness re-enables the logger alembic's fileConfig disabled (the
+    # result-CONFLICT leg's comment names it); the production service never
+    # runs a migration.
+    logging.getLogger("kabanai_translation.loop").disabled = False
+    sleeper = RecordingSleeper(raise_after=2)
+
+    asyncio.run(
+        _drive(run_service(client, settings, provider_factory=lambda _s: provider, sleeper=sleeper))
+    )
+
+    assert provider.calls == 3, "three translates: the CONFLICT one + the two charged fails"
+    assert any("CONFLICT" in record.getMessage() for record in caplog.records), (
+        "the fail-leg conflict was surfaced with its code, never swallowed"
+    )
+    rows = asyncio.run(_jobs("KBN-1"))
+    assert rows[0].status == "failed" and rows[0].attempts == 2, (
+        "the CONFLICT post consumed no charge; the job fails at the cap"
+    )
+    assert rows[0].error == "the provider is unreachable"
+    failed_events = asyncio.run(_events("KBN-1", "job.failed"))
+    assert [payload["attempts"] for _t, payload in failed_events] == [1, 2], (
+        "only the two real fails were charged and audited"
+    )
+    assert sleeper.calls == [7, 7], "the loop moved on and reached the empty queue"
+
+
 # --------------------------------------------------------------------------
 # Acceptance 4: the-server-stays-thin (the hard rule, pinned structurally)
 # --------------------------------------------------------------------------
@@ -578,10 +707,40 @@ def test_a_result_after_the_lease_died_is_surfaced_and_moved_on(
 #: Modules whose import under backend/kabanai would be the server reaching for
 #: a provider: an HTTP client (the provider's door) or a model SDK. The set is
 #: named constants, not settings — no operator tunes which libraries the server
-#: may reach (the test_no_git.py discipline, read across).
+#: may reach (the test_no_git.py discipline, read across). Third-party clients
+#: and SDKs are matched by root; the stdlib HTTP client surfaces are matched by
+#: full dotted path, so the families' non-client members (urllib.parse,
+#: http.HTTPStatus) are not flagged — a guard that reports a legitimate use gets
+#: worked around (KBN-24), and the server has no HTTP use today (grep empty),
+#: so naming the clients is free. KBN-94 review round 1: httpx2 is a full HTTP
+#: client installed in the venv, and the stdlib clients (urllib.request,
+#: http.client) are the provider's door by another spelling — both belong.
 FORBIDDEN_PROVIDER_IMPORTS = frozenset(
-    {"httpx", "requests", "openai", "anthropic", "ollama", "genai", "mistralai", "cohere"}
+    {
+        "httpx",
+        "httpx2",
+        "requests",
+        "openai",
+        "anthropic",
+        "ollama",
+        "genai",
+        "mistralai",
+        "cohere",
+        "urllib.request",
+        "http.client",
+    }
 )
+
+
+def _reaches_a_provider(module: str) -> bool:
+    """True if a dotted module path is the server reaching for a provider: by
+    root (httpx, httpx2, requests, the model SDKs) or by the full stdlib client
+    path (urllib.request, http.client). The families' other members
+    (urllib.parse, http.HTTPStatus) are not clients and do not match."""
+    if module in FORBIDDEN_PROVIDER_IMPORTS:
+        return True
+    return module.split(".")[0] in FORBIDDEN_PROVIDER_IMPORTS
+
 
 BACKEND_PACKAGE = REPO_ROOT / "backend" / "kabanai"
 SERVICE_PACKAGE = REPO_ROOT / "services" / "kabanai_translation"
@@ -606,12 +765,10 @@ def test_the_server_stays_thin_and_the_service_lives_outside_backend() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name.split(".")[0] in FORBIDDEN_PROVIDER_IMPORTS:
+                    if _reaches_a_provider(alias.name):
                         findings.append(f"{path.relative_to(REPO_ROOT)}: imports {alias.name}")
             elif isinstance(node, ast.ImportFrom):
-                if node.level == 0 and node.module and (
-                    node.module.split(".")[0] in FORBIDDEN_PROVIDER_IMPORTS
-                ):
+                if node.level == 0 and node.module and _reaches_a_provider(node.module):
                     findings.append(f"{path.relative_to(REPO_ROOT)}: imports from {node.module}")
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
                 node.name == "translate" or node.name.startswith("translate_")

@@ -191,6 +191,24 @@ The per-agent override is the `agents.config` column the filter reads; the
 control plane that **writes** that snapshot arrives at M2, so until then
 the system default is the effective cap of every agent.
 
+Repository-side constants, same mechanism and the same key/default/meaning form,
+but a **third scope**: the `doc_drift` group is read by a process that holds no
+database (`python -m kabanai.tools.doc_drift`, the mirror rules below), so the
+`projects.settings` layer of the chain is not reachable from it and a per-project
+value would be a default no reader exists to see. The group therefore sits on
+`SystemSettings`, which is what `SYSTEM_GROUPS` means for it: the system read keeps
+it, the project read cuts it, and both closed models still refuse an unknown key.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `doc_drift.manifest_path` | `docs/ru/TRANSLATION.md` | the ledger: its first table names what is mirrored, its second names what is deliberately not — the only exception list there is |
+| `doc_drift.card_command` | `uv run kabanai card add` | the invocation printed on drift; the runner is part of the string because how a shell reaches this verb is not the reader's to assume |
+| `doc_drift.card_project` / `card_actor` | `kabanai` / `lliopox` | refs the printed command must carry to be runnable at all (`card add` requires both); they name board identities, so they are settings rather than literals in the tool |
+| `doc_drift.card_label` | `docs-ru-sync` | the label the sync card is opened with, and the label a translation card is recognized by |
+| `doc_drift.card_min_level` / `card_domain` / `card_priority` | 1 / `docs` / 2 | what the opened card asks of a taker: re-translating prose is a level-1 job in the `docs` domain, so the sync card does not sit in a queue nobody can enter |
+| `doc_drift.card_title` | `{label}: {manifest}` | the title the machinery hands the sync card, with `{label}`/`{manifest}`/`{count}`/`{items}` filled in — a setting for the same reason `guidance.infra_fix_title` is: the checker used to build it in code, and a card list that shows only titles then says nothing about which document is behind. The default names the **ledger** rather than the drifted files, because a title that enumerates paths outgrows `limits.title_chars` however many files drift; that bound is the shape of the default, not a cut, and a template an operator widens past the cap is a refusal of the checker's own (named message, non-zero exit, nothing half-printed) — the board answers `BUDGET` for such a title at `card add`, so printing one would print a card nobody can open. The cap is read as `ProjectSettings().limits.title_chars`: this reader holds no project row, so the layer it sees is that model's default; a lower layer of the deep-merge chain that narrows `limits.title_chars` (a system config writing `title_chars = 7`, as `tests/test_settings_chain.py` shows) can answer `BUDGET` at `card add` to a title this reader printed under the default's 80, and the setting an operator moves is `doc_drift.card_title` |
+| `doc_drift.card_description` | `{items} — read against {manifest} by the doc-drift checker; re-check with {checker}.` | the description the machinery hands the card it opens, with `{items}`/`{manifest}`/`{checker}` filled in — a setting for the same reason `guidance.*` is: no module holds a literal prompt string |
+
 Service-side constants, same mechanism and the same key/default/meaning form,
 but a **fourth scope**: the translation service's own deployment
 (`services/kabanai_translation/`, 09-external-work) reads a host-side TOML —
@@ -217,24 +235,6 @@ the single source of truth and no host-side copy can drift into the wrong
 provider (KBN-94's recorded reading — the wrapper's `branch_prefix` mirror is
 kept honest by `link_branch`'s refusal, and nothing on the board checks a
 service's mode mirror, so the mirror is not shipped).
-
-Repository-side constants, same mechanism and the same key/default/meaning form,
-but a **third scope**: the `doc_drift` group is read by a process that holds no
-database (`python -m kabanai.tools.doc_drift`, the mirror rules below), so the
-`projects.settings` layer of the chain is not reachable from it and a per-project
-value would be a default no reader exists to see. The group therefore sits on
-`SystemSettings`, which is what `SYSTEM_GROUPS` means for it: the system read keeps
-it, the project read cuts it, and both closed models still refuse an unknown key.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `doc_drift.manifest_path` | `docs/ru/TRANSLATION.md` | the ledger: its first table names what is mirrored, its second names what is deliberately not — the only exception list there is |
-| `doc_drift.card_command` | `uv run kabanai card add` | the invocation printed on drift; the runner is part of the string because how a shell reaches this verb is not the reader's to assume |
-| `doc_drift.card_project` / `card_actor` | `kabanai` / `lliopox` | refs the printed command must carry to be runnable at all (`card add` requires both); they name board identities, so they are settings rather than literals in the tool |
-| `doc_drift.card_label` | `docs-ru-sync` | the label the sync card is opened with, and the label a translation card is recognized by |
-| `doc_drift.card_min_level` / `card_domain` / `card_priority` | 1 / `docs` / 2 | what the opened card asks of a taker: re-translating prose is a level-1 job in the `docs` domain, so the sync card does not sit in a queue nobody can enter |
-| `doc_drift.card_title` | `{label}: {manifest}` | the title the machinery hands the sync card, with `{label}`/`{manifest}`/`{count}`/`{items}` filled in — a setting for the same reason `guidance.infra_fix_title` is: the checker used to build it in code, and a card list that shows only titles then says nothing about which document is behind. The default names the **ledger** rather than the drifted files, because a title that enumerates paths outgrows `limits.title_chars` however many files drift; that bound is the shape of the default, not a cut, and a template an operator widens past the cap is a refusal of the checker's own (named message, non-zero exit, nothing half-printed) — the board answers `BUDGET` for such a title at `card add`, so printing one would print a card nobody can open. The cap is read as `ProjectSettings().limits.title_chars`: this reader holds no project row, so the layer it sees is that model's default; a lower layer of the deep-merge chain that narrows `limits.title_chars` (a system config writing `title_chars = 7`, as `tests/test_settings_chain.py` shows) can answer `BUDGET` at `card add` to a title this reader printed under the default's 80, and the setting an operator moves is `doc_drift.card_title` |
-| `doc_drift.card_description` | `{items} — read against {manifest} by the doc-drift checker; re-check with {checker}.` | the description the machinery hands the card it opens, with `{items}`/`{manifest}`/`{checker}` filled in — a setting for the same reason `guidance.*` is: no module holds a literal prompt string |
 
 ### Enforcement points
 
