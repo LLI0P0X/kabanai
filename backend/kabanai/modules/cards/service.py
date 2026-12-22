@@ -23,6 +23,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from ...core.dtime import now_text
 from ...core.errors import (
     CONFLICT,
     ILLEGAL_MOVE,
@@ -1044,6 +1045,18 @@ async def update(
                 "failures": 0,
             },
         )
+    # The enqueue trigger (docs/04-i18n): the canonical text changed — whether
+    # that enqueues (mode, stage, languages) is the jobs module's rule and it
+    # writes its own table; this module reports the fact and decides nothing.
+    # The import is function-level because jobs.service imports this module for
+    # the result write (`store_translation`) — a top-level import here would be
+    # a cycle the microservice path (docs/09) would have to untangle later.
+    if "canonical_hash" in fields and fields["canonical_hash"] != card.canonical_hash:
+        from ..jobs.service import maybe_enqueue
+
+        await maybe_enqueue(
+            conn, card=card, canonical_hash=fields["canonical_hash"], actor_id=actor_id
+        )
     return await find_card(conn, card.id)
 
 
@@ -1241,6 +1254,52 @@ async def write_primary_branch(
         settings.limits.card_payload_tokens,
     )
     await write_fields(conn, card.id, {"branch": branch})
+
+
+async def store_translation(
+    conn,
+    *,
+    card_ref: str,
+    lang: str,
+    title: str,
+    description: str,
+    src_hash: str,
+) -> None:
+    """The `i18n` column's write path (docs/03, docs/04-i18n): one language's
+    translation entry, merged into the column and bumped with the card.
+
+    The jobs module asks for this write and never reaches into `cards.repo`
+    (docs/09's one write path, the `write_primary_branch` precedent read
+    across): `i18n` is the cards module's column, its translations are the job
+    queue's output, and the whitelist above keeps them out of `update_card`
+    precisely because the queue — not an agent editing the card — decides what
+    lands. The caps are the card's own (`limits.title_chars`,
+    `limits.description_words`): a translation is the card's text in another
+    language, and over-cap text is `BUDGET` here too — measured and refused,
+    never truncated; the refusal rolls the caller's transaction back with it,
+    so the job stays leased and nothing lands half-way.
+
+    The feed copy of the translation landing is the jobs module's `job.done`
+    (emitted by the caller in the same transaction); this write carries no
+    event of its own, the way `write_primary_branch` carries none — the row and
+    the bump are the fact, the caller's event is its copy. The column's shape
+    is read through `parse_column` first: damaged `i18n` text is
+    `MALFORMED_COLUMN` (docs/06 06-conventions), never a merge over a value
+    the board could not read.
+    """
+
+    card = await find_card(conn, card_ref)
+    settings = await resolve(conn, card.project_id)
+    require_chars("card.title", title, settings.limits.title_chars)
+    require_words("card.description", description, settings.limits.description_words)
+    i18n = parse_column("i18n", card.i18n, card_key=card.key)
+    i18n[lang] = {
+        "title": title,
+        "description": description,
+        "src_hash": src_hash,
+        "translated_at": now_text(),
+    }
+    await write_fields(conn, card.id, {"i18n": json.dumps(i18n, ensure_ascii=False)})
 
 
 async def link(conn, *, from_ref: str, to_ref: str, type: str, actor_id: str) -> LinkRow:

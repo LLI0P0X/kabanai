@@ -128,9 +128,10 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
   shorten a real explanation). Codes:
   `NO_TASK, ALREADY_CLAIMED, ILLEGAL_MOVE, LEVEL_REQUIRED, NOT_LEASE_HOLDER,
   STALE_LEASE, UNKNOWN_CARD, BUDGET`, plus the ones the transports need to
-  name an id rather than guess: `UNKNOWN_ATTEMPT`, `UNKNOWN_ACTOR`,
-  `UNKNOWN_PROJECT`, `UNKNOWN_TOKEN` (bearer the door could not map to an
-  actor), `SCOPE_DENIED` (valid token, does not reach that project),
+  name an id rather than guess: `UNKNOWN_ATTEMPT`, `UNKNOWN_JOB` (a job id the
+  queue never made — the jobs routes' sibling of `UNKNOWN_ATTEMPT`, KBN-93),
+  `UNKNOWN_ACTOR`, `UNKNOWN_PROJECT`, `UNKNOWN_TOKEN` (bearer the door could
+  not map to an actor), `SCOPE_DENIED` (valid token, does not reach that project),
   `ROLE_REQUIRED` (a human role the move needs), `CONFLICT` (the write
   collides with state already recorded — duplicate name, self-referencing
   branch base, a link that would duplicate or strand), `MALFORMED_ARGUMENT` (a
@@ -678,9 +679,10 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
   in the same breath: reading unreadable `labels` as *not a spike* would let the
   gate settle a card's fate on a value the board could not read, and this doc
   forbids that fallback everywhere else.
-  `NO_JOB` is reserved
-  for the job services at the end of this doc: it joins the list when those
-  routes exist, and nothing answers it today. `STALE_LEASE` and `NOT_LEASE_HOLDER` are one situation cut in
+  `NO_JOB` joined the list with KBN-93: the job-services contract at the end of
+  this doc reserved it ("it joins the list when those routes exist"), those
+  routes are served, and the claim route answers it on an empty queue.
+  `STALE_LEASE` and `NOT_LEASE_HOLDER` are one situation cut in
   two, and the cut is *whose lease was it*: `STALE_LEASE` — the lease the call
   meant to act on is no longer the live one on that card (it died, or an
   attempt started after it), so the agent must stop and re-read the card
@@ -815,14 +817,17 @@ The terminal carries a feed read of its own — `kabanai events show [--project 
 
 ## Job-services REST contract (not MCP)
 
-**Reserved, not served.** The shape is written down once here so the queue
-table (03), the `jobs:*` scope vocabulary (03-notes) and this contract stop
-moving; the routes belong to the milestone that builds the service behind them
-— the translation service is M5 (10-M5), CI and embeddings are candidates. At
-M0/M1 nothing here answers, and that does not contradict the read-only REST
-rule under *Two doors, one service layer*: that rule describes the board
-routes, and these are not board routes — a token may already carry a
-`jobs:*` scope, it just reaches no endpoint yet.
+**Served, board side** (KBN-93, M5). The shape was written down once here so
+the queue table (03), the `jobs:*` scope vocabulary (03-notes) and this
+contract stop moving; the routes belonged to the milestone that builds the
+service behind them — the translation service is M5 (10-M5), CI and embeddings
+are candidates. The board-side half has landed: the enqueue rule of 03-notes
+(canonical hash changed at refinement, under `translation.mode != off`), these
+three routes, and the result store into `cards.i18n`. The consumer — the
+external process that claims, translates and posts the result — is still
+unbuilt (KBN-94), and the server never translates (09-external-work). These
+are not board routes, and that does not contradict the read-only REST rule
+under *Two doors, one service layer*: that rule describes the board routes.
 
 Non-agent workers (the translation service once it exists; CI and embeddings
 later) use a small REST surface with `jobs:*`-scoped tokens:
@@ -833,6 +838,24 @@ POST /jobs/translations/claim        → {job:{id, card_id, lang, src_hash,
 POST /jobs/translations/{id}/result  → {title, description}   # stored into cards.i18n
 POST /jobs/translations/{id}/fail    → {error}                # retried until max attempts
 ```
+
+The served contract fills the holes the reservation left, one reading each.
+The `/jobs/translations/*` family answers a bearer carrying the
+`jobs:translate` scope — 03-notes' vocabulary at the one kind the CLI's own
+minting example names — and `SCOPE_DENIED` otherwise; a bearer naming no
+project is `SCOPE_DENIED` too, because a claim scans the queue of the
+project(s) the token's `project:` scopes name (tokens are minted inside a
+project context, so that is normally the issuing project). `result` and `fail`
+name a job by id — `UNKNOWN_JOB` when the queue never made one — and refuse a
+job that is not leased (`CONFLICT`, naming its status): the row's status is
+asked and the lease stamp never read, the late-close semantics of
+06-conventions applied to the queue. The result is validated against the
+card's own caps (`limits.title_chars`, `limits.description_words` — `BUDGET`,
+never truncated) and stored under the job's own `src_hash` through the cards
+module's service: `cards.i18n` is the cards module's column, and the one write
+path (09) is why the jobs module asks for that write instead of making it. A
+fail bumps `attempts`, re-queues the job until `translation.max_attempts`,
+then lands it `failed` with the error (03-notes).
 
 Claiming uses the same atomic claim/lease/TTL machinery as `claim_task`
 (05-leases) — the same *machinery*, which is why the queue table is shaped

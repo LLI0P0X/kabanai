@@ -97,11 +97,16 @@ class RejectionCode(StrEnum):
     design, docs/02 routing), and presence is not verdict: an entry honestly
     reported `ok: false` closes, because the demand that each declared command
     passed belongs to the `review_queue` door. Nothing here was invented on this side of
-    the wire: docs/06 reserves `NO_JOB` for the
-    job services and says nothing answers it yet, so it stays out of this enum
-    until those routes exist — an answer that fits nothing in this list is a
-    refusal without a code, and that is a bug worth naming, not a code to coin
-    quietly.
+    the wire for the job services either: docs/06 reserved `NO_JOB` for them
+    and kept it out of this enum "until those routes exist" — they exist now
+    (KBN-93), so `NO_JOB` joined the list the reservation already named, and
+    the claim route of the served contract at the end of docs/06 answers it on
+    an empty queue. `UNKNOWN_JOB` joined the same day in the id-naming family:
+    a job id the queue never made is the jobs routes' sibling of
+    `UNKNOWN_ATTEMPT`, and the contract's rule that every refusal on those
+    routes carries a named code leaves it nowhere else to land. An answer that
+    fits nothing in this list is a refusal without a code, and that is a bug
+    worth naming, not a code to coin quietly.
 
     `NOT_A_BOARD` joined the list on 2026-12-10 (KBN-70), named by the docs/06
     Conventions entry before any code answered with it: the file the board path
@@ -119,6 +124,7 @@ class RejectionCode(StrEnum):
     """
 
     NO_TASK = "NO_TASK"
+    NO_JOB = "NO_JOB"
     ALREADY_CLAIMED = "ALREADY_CLAIMED"
     ILLEGAL_MOVE = "ILLEGAL_MOVE"
     LEVEL_REQUIRED = "LEVEL_REQUIRED"
@@ -126,6 +132,7 @@ class RejectionCode(StrEnum):
     STALE_LEASE = "STALE_LEASE"
     UNKNOWN_CARD = "UNKNOWN_CARD"
     UNKNOWN_ATTEMPT = "UNKNOWN_ATTEMPT"
+    UNKNOWN_JOB = "UNKNOWN_JOB"
     UNKNOWN_FLAG = "UNKNOWN_FLAG"
     UNKNOWN_LABEL = "UNKNOWN_LABEL"
     BUDGET = "BUDGET"
@@ -145,6 +152,7 @@ class RejectionCode(StrEnum):
 
 # One name per code: services pass these to `reject`, never a string literal.
 NO_TASK = RejectionCode.NO_TASK
+NO_JOB = RejectionCode.NO_JOB
 ALREADY_CLAIMED = RejectionCode.ALREADY_CLAIMED
 ILLEGAL_MOVE = RejectionCode.ILLEGAL_MOVE
 LEVEL_REQUIRED = RejectionCode.LEVEL_REQUIRED
@@ -152,6 +160,7 @@ NOT_LEASE_HOLDER = RejectionCode.NOT_LEASE_HOLDER
 STALE_LEASE = RejectionCode.STALE_LEASE
 UNKNOWN_CARD = RejectionCode.UNKNOWN_CARD
 UNKNOWN_ATTEMPT = RejectionCode.UNKNOWN_ATTEMPT
+UNKNOWN_JOB = RejectionCode.UNKNOWN_JOB
 UNKNOWN_FLAG = RejectionCode.UNKNOWN_FLAG
 UNKNOWN_LABEL = RejectionCode.UNKNOWN_LABEL
 BUDGET = RejectionCode.BUDGET

@@ -38,7 +38,7 @@ Not microservices now; a layout that makes splitting later mechanical:
 backend/kabanai/
   main.py                  # composition root: app, routers, static mount
   modules/
-    projects/  actors/  cards/  attempts/  reviews/  skills/  gitops/
+    projects/  actors/  cards/  attempts/  reviews/  skills/  gitops/  jobs/
       each module: router.py (REST) · service.py (rules) · repo.py (SQL)
                    · models.py · events.py (event types it emits: `MODULE`
                      names the module, `EMITS` is its half of the bus's
@@ -244,9 +244,11 @@ it, the project read cuts it, and both closed models still refuse an unknown key
 - Every mutation = one transaction: row(s) + `events` insert +
   `updated_at` bump; the event row doubles as the SSE outbox.
 - Lease housekeeping: asyncio task (tick `housekeeping.tick_s`, 30 s)
-  expires dead leases and applies timeout routing. No external cron in the
-  server. A sweep the **store** refuses costs that tick, not the house: the
-  task survives a `BUSY` (06-conventions) and its retry is the next tick,
+  expires dead leases and applies timeout routing, and returns dead
+  translation-job leases to the queue (06-jobs, 09-external-work — the same
+  machinery, KBN-93). No external cron in the server. A sweep the **store**
+  refuses costs that tick, not the house: the task survives a `BUSY`
+  (06-conventions) and its retry is the next tick,
   because a background task has no caller to run the "same call again" that
   code prescribes. The next tick is a **fresh sweep**, not a retry hidden
   inside one call, so the rule above still holds for every caller that does

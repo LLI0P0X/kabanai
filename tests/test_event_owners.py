@@ -14,11 +14,12 @@ from kabanai.events.bus import feed, publish
 from kabanai.events.types import EVENT_OWNERS, EVENT_PAYLOADS
 from pydantic import ValidationError
 
-#: Modules that exist; the other owner is a milestone that has not been built
-#: (jobs M5) and must stay unbuilt here. `reviews` joined the built list with
-#: M2's first card (KBN-73) — the module the ownership table always named, and
-#: the one the tree did not have until then — and `skills` joined with M4's
-#: first card (KBN-87), the library the roadmap names.
+#: Modules that exist. `reviews` joined the built list with M2's first card
+#: (KBN-73) — the module the ownership table always named, and the one the tree
+#: did not have until then — `skills` joined with M4's first card (KBN-87), the
+#: library the roadmap names, and `jobs` with M5's board-side card (KBN-93):
+#: the owner the `job.*` registrations always waited for, whose consumer (the
+#: external translation service, KBN-94) is still unbuilt.
 BUILT_MODULES = (
     "projects",
     "actors",
@@ -27,8 +28,9 @@ BUILT_MODULES = (
     "attempts",
     "reviews",
     "skills",
+    "jobs",
 )
-NOT_BUILT_MODULES = ("jobs",)
+NOT_BUILT_MODULES: tuple[str, ...] = ()
 
 
 def events_of(name: str) -> tuple[str, frozenset[str]]:
@@ -59,8 +61,10 @@ def test_each_module_emits_exactly_its_half() -> None:
 
 
 def test_the_future_owners_have_no_module_yet() -> None:
-    """`jobs` is an event owner at M0 but not code yet (docs/10); `reviews`
-    joined the built list with KBN-73 and `skills` with KBN-87."""
+    """No owner is unbuilt any more: `jobs` joined the built list with KBN-93
+    (after `reviews` at KBN-73 and `skills` at KBN-87), so the list is empty
+    and the guard stands for the next owner a milestone registers ahead of its
+    code."""
 
     from pathlib import Path
 

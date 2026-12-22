@@ -51,6 +51,8 @@ from .modules.attempts.router import router as attempts_router
 from .modules.attempts.service import expire_leases
 from .modules.cards.router import router as cards_router
 from .modules.gitops.router import router as gitops_router
+from .modules.jobs.router import router as jobs_router
+from .modules.jobs.service import expire_jobs
 from .modules.projects.router import router as projects_router
 from .modules.projects.service import project_id
 from .modules.skills.router import router as skills_router
@@ -70,6 +72,11 @@ def render_refusal(_request: Request, exc: BaseException) -> JSONResponse:
 
 async def housekeeping() -> None:
     """Lease sweeps on `housekeeping.tick_s` (docs/09-server-internals).
+
+    Two legs ride the one tick, in one transaction: the attempt leases
+    (`attempts.service.expire_leases`, with the timeout routing) and the
+    translation-job leases (`jobs.service.expire_jobs`, which returns a dead
+    worker's job to the pool — docs/09-external-work, KBN-93).
 
     `tick_s <= 0` is the documented test hook: sweep once and stop, so a test can
     watch an expired lease without waiting for the real tick.
@@ -95,6 +102,7 @@ async def housekeeping() -> None:
         try:
             async with transaction() as conn:
                 await expire_leases(conn)
+                await expire_jobs(conn)
         except Rejected as refused:
             if refused.data.code is not BUSY:
                 raise
@@ -378,6 +386,7 @@ def create_app() -> tuple[FastAPI, Door]:
         attempts_router,
         gitops_router,
         skills_router,
+        jobs_router,
         feed_router,
     ):
         application.include_router(module_router)
