@@ -824,23 +824,33 @@ service behind them — the translation service is M5 (10-M5), CI and embeddings
 are candidates. The board-side half has landed: the enqueue rule of 03-notes
 (canonical hash changed at refinement, under `translation.mode != off`), these
 three routes, and the result store into `cards.i18n`. The consumer — the
-external process that claims, translates and posts the result — is still
-unbuilt (KBN-94), and the server never translates (09-external-work). These
-are not board routes, and that does not contradict the read-only REST rule
-under *Two doors, one service layer*: that rule describes the board routes.
+external process that claims, translates and posts the result — has landed
+with this milestone's service card (KBN-94): `services/kabanai_translation/`,
+shaped exactly like the agent runners (09-external-work), an HTTP client of
+these routes and never a writer into server tables. The server never
+translates (09-external-work). These are not board routes, and that does not
+contradict the read-only REST rule under *Two doors, one service layer*: that
+rule describes the board routes.
 
-Non-agent workers (the translation service once it exists; CI and embeddings
+Non-agent workers (the translation service, now served; CI and embeddings
 later) use a small REST surface with `jobs:*`-scoped tokens:
 
 ```
 POST /jobs/translations/claim        → {job:{id, card_id, lang, src_hash,
-                                            source:{title, description}}} | NO_JOB
+                                            source:{title, description}},
+                                            settings:{mode, model, endpoint}} | NO_JOB
 POST /jobs/translations/{id}/result  → {title, description}   # stored into cards.i18n
 POST /jobs/translations/{id}/fail    → {error}                # retried until max attempts
 ```
 
 The served contract fills the holes the reservation left, one reading each.
-The `/jobs/translations/*` family answers a bearer carrying the
+The claim answer also carries the project's resolved translation settings —
+the delivery 09-external-work's "per project settings" named but this
+contract never shaped: the consumer never opens the board DB, so the loop
+maps `translation.mode` onto its provider from the answer and the board's
+deep-merge chain stays the single source of truth (KBN-94's recorded reading
+— a hole filled: the reservation named the settings' source, never their
+delivery). The `/jobs/translations/*` family answers a bearer carrying the
 `jobs:translate` scope — 03-notes' vocabulary at the one kind the CLI's own
 minting example names — and `SCOPE_DENIED` otherwise; a bearer naming no
 project is `SCOPE_DENIED` too, because a claim scans the queue of the

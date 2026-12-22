@@ -172,7 +172,10 @@ async def claim(conn, *, project_ids: list[str], actor_id: str) -> dict[str, Any
     source is the card's **current** canonical text: a job enqueued before an
     edit claims the text as it stands, and the result lands under the job's
     `src_hash` — the projection's staleness is what keeps that drift visible
-    (docs/04-i18n).
+    (docs/04-i18n). The answer also carries the project's resolved
+    translation settings (`mode`, `model`, `endpoint`) — the delivery
+    09-external-work's "per project settings" named, read from the same
+    `resolve` the lease stamp reads (KBN-94's recorded reading).
     """
 
     job = await next_queued(conn, project_ids=project_ids)
@@ -210,7 +213,18 @@ async def claim(conn, *, project_ids: list[str], actor_id: str) -> dict[str, Any
                 "lang": job.lang,
                 "src_hash": job.src_hash,
                 "source": {"title": card.title_en, "description": card.description_en},
-            }
+            },
+            # The delivery 09-external-work named but 06-jobs never shaped: the
+            # loop translates "per project settings" (docs/09), and the
+            # consumer never opens the board DB — so the claim answer carries
+            # the project's resolved translation settings, and the board's
+            # deep-merge chain stays the single source of truth (KBN-94's
+            # recorded reading; no host-side mirror can drift).
+            "settings": {
+                "mode": settings.translation.mode,
+                "model": settings.translation.model,
+                "endpoint": settings.translation.endpoint,
+            },
         }
 
 

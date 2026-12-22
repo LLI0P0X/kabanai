@@ -1,0 +1,47 @@
+# kabanai translation service — systemd unit template (KBN-94).
+#
+# A unit template a host administrator installs, the KBN-92 receive-hook
+# precedent: the repository ships the template, the server never runs it.
+# It is the deployment shape docs/09 names for the translation service
+# ("Own container / systemd unit whenever it appears", 09-external-work) —
+# the service is its own deployment, shaped exactly like the agent runners.
+#
+# The service never opens the board DB (docs/09: the jobs REST routes only)
+# and never translates inside the server process (docs/09 hard rule): it is
+# the external job-claiming service — claim -> translate -> post result,
+# against the board's served routes (docs/06-jobs).
+#
+# Install (the docs/09 service-side constants section shapes the config):
+#   1. copy this file to the unit directory (e.g. /etc/systemd/system/),
+#   2. copy translation.toml (next to this template) to the path the unit
+#      names in KABANAI_TRANSLATION_CONFIG, and fill in the board door —
+#      base_url and a token minted with the jobs:translate scope,
+#   3. systemctl daemon-reload && systemctl enable --now translation-service.
+#
+# Stateless, N replicas (docs/09): the queue and the job leases serialize the
+# replicas and the service holds no state between runs, so a second replica is
+# a second unit with its own config — no coordination to wire.
+#
+# ExecStart runs the module entry (`python -m kabanai_translation`); the
+# module must be importable by the interpreter named there — the repo's venv
+# (uv run) or an install of the workspace. Restart=on-failure: the loop ends
+# its task only on cancellation (the unit's stop) or on a refusal it surfaces,
+# and a surfaced refusal is the fact an operator acts on.
+
+[Unit]
+Description=kabanai translation service (external job-claiming service, docs/09)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# The host's config file: the board door (base_url, token) and the service's
+# named constants (poll_interval_s, request_timeout_s, provider_timeout_s).
+# The keys are the service-side constants documented in docs/09; a missing
+# file yields the built-in defaults, and a config naming no board door is
+# refused loudly at start.
+Environment=KABANAI_TRANSLATION_CONFIG=/etc/kabanai/translation.toml
+ExecStart=/usr/bin/env python3 -m kabanai_translation
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

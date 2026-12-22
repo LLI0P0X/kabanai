@@ -53,6 +53,9 @@ backend/kabanai/
                            #   process, never a board verb (the mirror rules
                            #   live under "External work services", below)
 worker/kabanai_worker/     # runner wrapper (05 contract), MCP client
+services/kabanai_translation/  # the translation service (09-external-work):
+                               #   claim -> translate -> post loop, jobs REST
+                               #   client + providers; its own deployment
 frontend/                  # React + TS
 ```
 
@@ -187,6 +190,33 @@ inventing a default there would refuse a person for a limit no doc names.
 The per-agent override is the `agents.config` column the filter reads; the
 control plane that **writes** that snapshot arrives at M2, so until then
 the system default is the effective cap of every agent.
+
+Service-side constants, same mechanism and the same key/default/meaning form,
+but a **fourth scope**: the translation service's own deployment
+(`services/kabanai_translation/`, 09-external-work) reads a host-side TOML —
+the service holds no database (the wrapper precedent: the jobs REST routes
+only), so its keys are not in the `projects.settings` deep-merge chain and no
+board read answers them. The closed model is the service's `config.py`; the
+config path is the argument, else `KABANAI_TRANSLATION_CONFIG`, else
+`~/.kabanai/translation.toml` — the deployment artifact
+(`deploy/translation-service/`, the systemd unit template) names the path
+env. The service's operational constants are the loop's pacing and its door:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `board.base_url` | — | the board's REST origin — where the `/jobs/translations` routes answer |
+| `board.token` | — | the service's bearer: minted with the `jobs:translate` scope and at least one `project:` scope (06-jobs) |
+| `poll_interval_s` | 30 | how long the loop waits after `NO_JOB` — the ordinary empty queue (06-jobs) — before asking again |
+| `request_timeout_s` | 30 | the board door's per-request timeout |
+| `provider_timeout_s` | 60 | the provider call's timeout — the model round-trip, slower than a board call |
+
+The per-project translation settings (`translation.mode` / `model` /
+`endpoint`) are **not** mirrored service-side: the claim answer carries the
+project's resolved values (06-jobs), so the board's deep-merge chain stays
+the single source of truth and no host-side copy can drift into the wrong
+provider (KBN-94's recorded reading — the wrapper's `branch_prefix` mirror is
+kept honest by `link_branch`'s refusal, and nothing on the board checks a
+service's mode mirror, so the mirror is not shipped).
 
 Repository-side constants, same mechanism and the same key/default/meaning form,
 but a **third scope**: the `doc_drift` group is read by a process that holds no
@@ -459,16 +489,30 @@ Hard rule: the server does no git, no model calls, no translations.
 Anything heavier than a DB transaction is an **external job-claiming
 service**, shaped exactly like the agent runners:
 
-- **Translation service**: not built at MVP start (`translation.mode=off`);
-  queue table + REST contract reserved since M0. When built: stateless,
-  N replicas, loop = `claim → translate (ollama/API per project settings)
-  → post result`. Idempotent per `(card_id, lang, src_hash)`; dead workers
-  handled by job-lease expiry — same machinery as card leases (03-ddl,
-  06-jobs). Own container / systemd unit whenever it appears.
+- **Translation service**: built (KBN-94, M5) at `services/kabanai_translation/`
+  — stateless, N replicas, loop = `claim → translate (ollama/API per project
+  settings) → post result`, against the served routes (06-jobs) and never
+  against the board DB. The provider the loop maps onto comes from the claim
+  answer's resolved settings (`translation.mode` api → the API provider,
+  local → ollama, 06-jobs); a provider error posts the fail with its text and
+  the board counts attempts (06-jobs) — the service never counts. Idempotent
+  per `(card_id, lang, src_hash)`; dead workers handled by job-lease expiry —
+  same machinery as card leases (03-ddl, 06-jobs). Its own deployment:
+  `deploy/translation-service/` ships the systemd unit template and the host
+  config template; the install shape follows.
 - Same template for future consumers: native CI runner, embeddings/search,
   webhook fan-out.
 - Server role stays thin: enqueue jobs (canonical hash changed, or explicit
   refresh), expose claim endpoints, validate and store results.
+
+Installing the service is the administrator's (the KBN-92 receive-hook
+precedent — a template artifact, never server code): copy
+`deploy/translation-service/translation-service.service` to the unit
+directory, copy `translation.toml` (next to the template) to the path
+`KABANAI_TRANSLATION_CONFIG` names, and fill in the board door — the
+service-side constants below are the keys it declares. The service holds no
+state between runs (stateless, N replicas — the queue and leases serialize
+them), so a second replica is a second unit with its own config.
 
 **Documentation mirrors in a repository are repository work, not board work.**
 The `docs/ru/` set this project keeps for itself is carried by its own cards,

@@ -1,0 +1,41 @@
+# kabanai translation service — host config template (KBN-94).
+#
+# The config the service reads (docs/09 service-side constants): every key is
+# a named key of the service's closed model
+# (services/kabanai_translation/config.py), and an unknown key fails loudly
+# instead of being ignored. The path is whatever KABANAI_TRANSLATION_CONFIG
+# names — the unit template (translation-service.service, next to this file)
+# points it at /etc/kabanai/translation.toml.
+#
+# TOML places a scalar before any table: the scalars stay above [board], and a
+# scalar set inside a table is refused by the closed model.
+#
+# The per-project translation settings (translation.mode / model / endpoint)
+# are NOT declared here: the claim answer carries the project's resolved
+# values (docs/06-jobs), so the board's deep-merge chain stays the single
+# source of truth and no host-side copy can drift into the wrong provider
+# (KBN-94's recorded reading).
+
+# How long the loop waits after NO_JOB — the ordinary empty queue
+# (docs/06-jobs) — before asking again. Default 30.
+poll_interval_s = 30
+
+# The board door's per-request timeout, seconds. Default 30.
+request_timeout_s = 30.0
+
+# The provider call's timeout, seconds — the model round-trip, which is
+# slower than a board call. Default 60.
+provider_timeout_s = 60.0
+
+[board]
+# The board's REST origin — where the /jobs/translations routes answer.
+base_url = "http://board.local"
+
+# The service's bearer: a token minted with the jobs:translate scope and at
+# least one project: scope (docs/06-jobs — a claim scans the queue of the
+# project(s) the token names). Mint it with the CLI:
+#   kabanai token issue --project <project> --actor <actor> --scope jobs:translate
+# The template ships it empty: a service pointing nowhere is the silent
+# fallback the contract forbids, and the composition refuses to start on an
+# empty door — fill it in, do not let a default stand in.
+token = ""
