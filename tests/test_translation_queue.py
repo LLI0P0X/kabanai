@@ -25,9 +25,10 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from kabanai.core import dtime
-from kabanai.core.db import busy_timeout_ms, readonly
+from kabanai.core.db import busy_timeout_ms, readonly, transaction
 from kabanai.events.bus import feed
 from kabanai.main import REFUSAL_STATUS, create_app, housekeeping
 from kabanai.modules.cards.service import find_card
@@ -197,6 +198,20 @@ async def _events(card_ref: str, *types: str):
         return [(row.type, row.payload) for row in rows]
 
 
+async def _damage_i18n(card_ref: str, value: str) -> None:
+    """Write unparseable text into `cards.i18n`, past every verb — the
+    `test_scan_column_shape._poison` pattern: a guard is proven against the
+    store, not against a mocked row, so the damage is a direct write no service
+    made."""
+
+    async with transaction() as conn:
+        card = await find_card(conn, card_ref)
+        await conn.execute(
+            sa.text("update cards set i18n = :value where id = :card"),
+            {"value": value, "card": card.id},
+        )
+
+
 def test_a_refinement_edit_enqueues_and_the_same_triple_never_doubles(
     monkeypatch, call
 ) -> None:
@@ -270,7 +285,13 @@ def test_creates_moves_and_edits_outside_the_rule_enqueue_nothing(monkeypatch, c
 def test_the_language_set_is_the_projects_humans_languages(monkeypatch, call) -> None:
     """KBN-93's recorded reading: the queue enqueues for the distinct
     `default_lang` of the project's humans — any language each carries, the
-    owner's decision of 2026-12-22 — and a shared language is one row, not two."""
+    owner's decision of 2026-12-22 — and a shared language is one row, not two.
+
+    The canonical `en` is **not excluded** (the review round-1 pin): a human
+    carrying the schema default `en` (actors/models.py:37, the CLI's own
+    `--lang` default) enqueues its `en` row like any other, so a project whose
+    humans are all `en` has a queue rather than an empty one. Excluding `en`
+    would decide that boundary in code the docs never name."""
 
     for name, value in MODE_ON.items():
         monkeypatch.setenv(name, value)
@@ -280,6 +301,8 @@ def test_the_language_set_is_the_projects_humans_languages(monkeypatch, call) ->
             ["project", "add", "kaban", "--prefix", "KBN", "--owner", "llipox", "--lang", "de"],
             ["human", "add", "nadia", "--project", "kaban", "--role", "member", "--lang", "fr"],
             ["human", "add", "oskar", "--project", "kaban", "--role", "member", "--lang", "de"],
+            # No `--lang`: the schema default `en`, the boundary this leg pins.
+            ["human", "add", "ivan", "--project", "kaban", "--role", "member"],
             ["card", "add", "--project", "kaban", "--actor", "llipox", "--title", "to translate"],
             _TO_REFINEMENT,
         ],
@@ -287,7 +310,9 @@ def test_the_language_set_is_the_projects_humans_languages(monkeypatch, call) ->
     _edit(call, "the text to translate")
 
     rows = asyncio.run(_jobs("KBN-1"))
-    assert sorted(row.lang for row in rows) == ["de", "fr"], "distinct languages, one row each"
+    assert sorted(row.lang for row in rows) == ["de", "en", "fr"], (
+        "distinct languages, one row each — and the schema-default `en` is not excluded"
+    )
 
 
 def test_a_jobs_token_claims_and_an_empty_queue_answers_no_job(monkeypatch, call) -> None:
@@ -424,6 +449,41 @@ def test_the_result_lands_and_the_projection_badge_goes_real(monkeypatch, call) 
     by_id = {row.id: row for row in rows}
     assert by_id[second["id"]].status == "leased", "the refused result left the job leased"
     assert by_id[second["id"]].error is None
+
+
+def test_a_damaged_i18n_column_refuses_the_result_with_its_named_code(monkeypatch, call) -> None:
+    """The damaged-column discipline (docs/06 06-conventions, review round 1):
+    `store_translation` reads the column through `parse_column`, so text that
+    does not parse into the shape docs/03 declares for `i18n` is refused
+    `MALFORMED_COLUMN` naming the card and the column. The job stays leased and
+    nothing lands — and no raw `JSONDecodeError` escapes the service the way an
+    unguarded `json.loads` would let one out, the failure mode CLAUDE.md names."""
+
+    for name, value in MODE_ON.items():
+        monkeypatch.setenv(name, value)
+    _project(call)
+    _refinement_card(call, title="a card to translate")
+    _edit(call, "the text to translate")
+    token = _jobs_token(call)
+
+    with served() as client:
+        job = client.post("/jobs/translations/claim", headers=bearer(token)).json()["job"]
+        asyncio.run(_damage_i18n("KBN-1", "{de: broken"))
+        refused = client.post(
+            f"/jobs/translations/{job['id']}/result",
+            headers=bearer(token),
+            json={"title": "Der Text", "description": "uebersetzt"},
+        )
+
+    assert refused.status_code == REFUSAL_STATUS
+    body = refused.json()["error"]
+    assert body["code"] == "MALFORMED_COLUMN"
+    assert body["details"] == {"card": "KBN-1", "column": "i18n"}
+
+    rows = asyncio.run(_jobs("KBN-1"))
+    assert rows[0].status == "leased", "the refused result left the job leased"
+    card = asyncio.run(_card_row("KBN-1"))
+    assert card.i18n == "{de: broken", "nothing landed over the damaged column"
 
 
 def test_a_fail_retries_to_the_cap_then_lands_failed(monkeypatch, call) -> None:

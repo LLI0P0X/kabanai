@@ -16,7 +16,10 @@ The readings this module records (KBN-93, the card's filing pictures):
   instead of enqueueing; a create is not a change (there is no prior text to
   drift from) and the split path retires the parent — neither enqueues. The
   explicit-refresh door is deferred: the acceptance names the change leg, and
-  docs/06's contract names no refresh route.
+  docs/06's contract names no refresh route. The mode gates the **enqueue**,
+  not the claim: a job enqueued while the mode was on stays claimable after the
+  flip to `off`, because `claim` re-reads no mode (docs/03:221 — the queue's
+  claim side is the same machinery as card attempts, which reads no mode).
 * **The language set is the project's humans' distinct `default_lang`** (owner
   decision 2026-12-22: the human side may use any language, not necessarily
   Russian — the Russian in docs/10's done-when is an example, not a boundary).
