@@ -1,4 +1,4 @@
-"""The shipped server runs no git, no process and no model (task.md §1, docs/09-enforcement).
+"""The shipped server runs no git, no process and no model (docs/09-enforcement).
 
 Branch state arrives only as a report the actor typed, and lands in `card_branches`
 (docs/07, docs/09-external-work-services). Probing a repository for truth would be a
@@ -80,7 +80,7 @@ FORBIDDEN_MODULES: frozenset[str] = frozenset(
 #: `asyncio` are legitimate imports; these spellings of theirs are not. The `os`
 #: half names that module's whole process-starting surface — `system`, `fork`,
 #: `forkpty`, `popen`, `startfile`, the `exec` family, the `spawn` family and
-#: `posix_spawn` — because the rule (task.md §1, docs/09) is that the server
+#: `posix_spawn` — because the rule (docs/09) is that the server
 #: process starts none (KBN-28 completed the set). `os.spawn*` is spelled out
 #: rather than wildcased: this set matches dotted names exactly, so the family
 #: is its eight real spellings.

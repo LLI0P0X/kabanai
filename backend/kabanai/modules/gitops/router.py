@@ -4,7 +4,7 @@ The ledger is read here; it is written by `link` and `report` on the CLI and
 over MCP, and since KBN-83 a report rides the human door too — the
 mark-merged form (docs/08 Card detail, 07-merging) is the human-side writer
 for merges done by hand in plain git. `link_branch` keeps its current doors.
-Nothing in this module runs git (task.md §1): the ledger holds branch state
+Nothing in this module runs git (docs/09-enforcement): the ledger holds branch state
 as reported by whoever worked on the card. The page's door here (the
 mark-merged form) authenticates through `actors.service.authenticate_ui` —
 the session cookie first, the pasted bearer after (docs/08 Auth, KBN-96) —

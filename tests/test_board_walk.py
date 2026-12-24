@@ -1,7 +1,7 @@
 """M0's DONE test: one card driven through all seven stages by the CLI alone.
 
 The branch state is reported by hand and stored in `card_branches` — the server
-ran no git to learn it (docs/07, task.md §1). The refusals asserted below are the
+ran no git to learn it (docs/07). The refusals asserted below are the
 docs/02 state machine refusing what it must: a claim off `ready`, `review_queue`
 before the attempt closed with its declared verification reported ok, a reviewer
 who produced the attempt, a branch outside the card's namespace, `done` with

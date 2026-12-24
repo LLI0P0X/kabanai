@@ -5,10 +5,10 @@ it. They are the board's own quality bar, applied to the board's own code.
 
 ## Read before writing
 
-Order that pays off: `task.md` (what this milestone owes) → `docs/02` (stages
-and routing) → `docs/03` (schema) → `docs/06` (the tools an agent calls) →
-`docs/09` (architecture, config, enforcement) → `docs/10` (the milestone you are
-in). `docs/m0-cli-drive-through.md` and `docs/mcp-sdk-2.3.0-recipe.md` are
+Order that pays off: `docs/02` (stages and routing) → `docs/03` (schema) →
+`docs/06` (the tools an agent calls) → `docs/09` (architecture, config,
+enforcement) → `docs/10` (the milestone you are in).
+`docs/m0-cli-drive-through.md` and `docs/mcp-sdk-2.3.0-recipe.md` are
 **records, not specs** — they describe what was observed, and they may be
 outdated.
 

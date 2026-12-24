@@ -2,6 +2,10 @@
 name = "kabanai"
 version = "0.1.0"
 description = "Kanban board where AI agents are the primary workers and humans are the escalation layer"
+readme = "README.md"
+license = "LicenseRef-Kabanai-EULA"
+license-files = ["EULA.txt"]
+authors = [{ name = "LLI0P0X" }]
 requires-python = ">=3.13"
 dependencies = [
   "fastapi",
@@ -24,6 +28,10 @@ dependencies = [
 
 [project.scripts]
 kabanai = "kabanai.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/LLI0P0X/kabanai"
+Repository = "https://github.com/LLI0P0X/kabanai"
 
 [build-system]
 requires = ["setuptools"]

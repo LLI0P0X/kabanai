@@ -158,7 +158,6 @@ The full working rules are in [CLAUDE.md](CLAUDE.md).
 
 | Doc | Contents |
 |---|---|
-| [task.md](task.md) | Build brief for the implementing agent: reading order, hard constraints, verification |
 | [CLAUDE.md](CLAUDE.md) | Standing working rules for any agent editing this repo — read it before touching code or docs |
 | [docs/01-overview.md](docs/01-overview.md) | Goals, non-goals, components, terminology |
 | [docs/02-lifecycle.md](docs/02-lifecycle.md) | Stages, state machine, failure routing, escalation |
