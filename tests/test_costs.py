@@ -336,7 +336,7 @@ def test_the_dashboard_answers_the_cuts_with_the_hand_computed_sums(played, call
 
 
 def test_the_dashboard_scopes_to_the_project_it_is_read_on(played, call) -> None:
-    """The per-project cut's scoping leg (CLAUDE.md: "keep scoping every query
+    """The per-project cut's scoping leg (AGENTS.md: "keep scoping every query
     by project"; the KBN-86 review round 2's R2-2 precedent): every leg above
     walks one project, so dropping the join's project filter from
     `attempts.repo.for_project` would go unnoticed. This walk gives one agent

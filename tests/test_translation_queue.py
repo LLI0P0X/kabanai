@@ -457,7 +457,7 @@ def test_a_damaged_i18n_column_refuses_the_result_with_its_named_code(monkeypatc
     does not parse into the shape docs/03 declares for `i18n` is refused
     `MALFORMED_COLUMN` naming the card and the column. The job stays leased and
     nothing lands — and no raw `JSONDecodeError` escapes the service the way an
-    unguarded `json.loads` would let one out, the failure mode CLAUDE.md names."""
+    unguarded `json.loads` would let one out, the failure mode AGENTS.md names."""
 
     for name, value in MODE_ON.items():
         monkeypatch.setenv(name, value)

@@ -1,7 +1,7 @@
 """The wrapper's door to the board (docs/09: the worker never opens the board DB).
 
 The wrapper writes to the board only through the board's own verbs — it is an
-MCP client, never a writer into server tables (docs/09 one-write-path, CLAUDE.md).
+MCP client, never a writer into server tables (docs/09 one-write-path, AGENTS.md).
 This protocol names the verbs the duties call — the git duty's since KBN-76, the
 close and heartbeat duties' since KBN-77, the skills duty's since KBN-78, the
 loop's own `next_task` and `get_card` since KBN-80; the concrete MCP client over
@@ -11,7 +11,7 @@ in-process implementation that drives the board through its own MCP door
 (tests/test_wrapper_git.py, tests/test_wrapper_close.py,
 tests/test_wrapper_driver.py, tests/test_wrapper_loop.py).
 
-Refusals are part of the contract (CLAUDE.md): when the board refuses a call it
+Refusals are part of the contract (AGENTS.md): when the board refuses a call it
 answers a body carrying a named `code` and `details`. `unwrap` turns that body into
 a `BoardRefusal` so the wrapper surfaces the code with its details — no silent
 retry, no fallback, no false success. "A state it did not produce is never

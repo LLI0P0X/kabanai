@@ -269,7 +269,7 @@ class ClaudeCodeDriver:
     def spawn(self, request: SpawnRequest) -> DriverResult:
         """Spawn the session; hand back what docs/05's outputs name.
 
-        A refusal is a refusal (CLAUDE.md): a spawn that names no board door
+        A refusal is a refusal (AGENTS.md): a spawn that names no board door
         or no scoped token raises `DriverError` — an MCP config pointing
         nowhere is the silent fallback the contract forbids. The CLI that
         cannot be run, and the CLI that does not answer the contract, raise

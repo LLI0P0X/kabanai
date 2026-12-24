@@ -10,7 +10,7 @@ chosen over importing the server package (which would couple the two and
 still could not reach a per-project value without the DB), or a duplicated
 server model (two sources of truth).
 
-No magic numbers (CLAUDE.md): every constant is a named key with a default
+No magic numbers (AGENTS.md): every constant is a named key with a default
 here, never a literal in a service. The model is closed (`extra="forbid"`) so
 an unknown key fails loudly instead of being ignored.
 
@@ -140,7 +140,7 @@ class WorkerSettings(BaseModel):
     it. Empty means the host declared nothing, and the loop refuses loudly —
     a pick that named no project would guess which queue to read (docs/06
     `next_task`'s M1 amendment), and no default stands in for one
-    (CLAUDE.md: never defaulting a missing project). One project per daemon:
+    (AGENTS.md: never defaulting a missing project). One project per daemon:
     a second project is a second config.
 
     `idle_backoff_s` mirrors the board's `worker.idle_backoff_s` (docs/09

@@ -25,7 +25,7 @@ What is compared to what, and why:
   the exit is 1, `BUDGET` names subject, unit, cap and measured count, and
   **stdout carries nothing** — there is no shortened card to read (docs/04
   rule 4). The cap is asked of the setting by moving it, never written as a
-  width into this file (CLAUDE.md: no magic numbers).
+  width into this file (AGENTS.md: no magic numbers).
 * a key no card answers is `UNKNOWN_CARD` naming the key, not an empty body.
 
 CLI walks stay synchronous (the CLI owns the event loop); the door is reached

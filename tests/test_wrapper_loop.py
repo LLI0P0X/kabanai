@@ -27,7 +27,7 @@ The four acceptance items, each proven here:
 
 Plus the one refusal the host settings own: a config that names no project is
 refused loudly — a pick that named none would guess which queue to read
-(docs/06 `next_task`'s M1 amendment, CLAUDE.md's never-defaulting-a-missing-
+(docs/06 `next_task`'s M1 amendment, AGENTS.md's never-defaulting-a-missing-
 project).
 """
 
@@ -591,7 +591,7 @@ def test_the_lease_is_renewed_during_the_session_paced_by_the_loop(
 
 def _corrupt_flags(board_file: Path, key: str) -> None:
     """Damage one card's `flags` column — test scaffolding on the test board
-    (CLAUDE.md: tests build their own file). The pick's scan reads the `flags`
+    (AGENTS.md: tests build their own file). The pick's scan reads the `flags`
     of the `ready` cards; text that will not parse refuses the whole queue
     `MALFORMED_COLUMN` (docs/06 `next_task` row, KBN-50).
     """
@@ -658,7 +658,7 @@ def test_next_task_surfaces_board_refusals_by_name(
 def test_a_loop_that_names_no_project_is_refused(tmp_path: Path) -> None:
     """A pick that named no project would guess which queue to read (docs/06
     `next_task`'s M1 amendment), and no default stands in for one
-    (CLAUDE.md: never defaulting a missing project) — the loop refuses loudly
+    (AGENTS.md: never defaulting a missing project) — the loop refuses loudly
     before it polls, and the refusal names the key.
     """
 

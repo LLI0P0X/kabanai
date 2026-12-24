@@ -31,7 +31,7 @@ server instance. REST writes answer immediately, so the real-server shape the
 SSE tests needed is not owed here (filing picture 9). The MCP wire legs use
 the `tests/test_request_merge.py` pattern: one door of its own per call.
 
-Review round 2 (owner) added the pin CLAUDE.md's closed-model rule owes —
+Review round 2 (owner) added the pin AGENTS.md's closed-model rule owes —
 `extra="forbid"` on every ask model, so an unknown key fails loudly instead
 of being silently dropped — through every body-carrying door; the mutation
 that proves the leg load-bearing (MoveAsk `forbid` → `ignore`) is recorded
@@ -609,7 +609,7 @@ def test_auth_is_the_same_authenticate_scoped_by_the_project(played, call) -> No
 
 
 # ---------------------------------------------------------------------------
-# Review round 2 (owner): CLAUDE.md's closed-model rule, pinned
+# Review round 2 (owner): AGENTS.md's closed-model rule, pinned
 # ---------------------------------------------------------------------------
 
 
@@ -623,7 +623,7 @@ def test_an_unknown_key_answers_422_and_lands_nothing(played, call) -> None:
     Load-bearing, proven by the owner's mutation (REVIEW ROUND 2): MoveAsk's
     `extra="forbid"` → `"ignore"` left the full suite green while the move
     LANDED with the bogus key (status 200, stage ready) — the door swallowing
-    the caller's intent, the exact regression CLAUDE.md's rule exists to
+    the caller's intent, the exact regression AGENTS.md's rule exists to
     prevent. Under that mutation this leg is the one witness: the `/move`
     iteration answers 200 instead of 422 and the run stops there
     (tmp/KBN-83/r2-1-failure.txt). The shape is the refusal legs' card

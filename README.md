@@ -152,13 +152,13 @@ npm --prefix frontend run build
 ```
 
 Never weaken, skip or rewrite an assertion to make it pass — report it instead.
-The full working rules are in [CLAUDE.md](CLAUDE.md).
+The full working rules are in [AGENTS.md](AGENTS.md).
 
 ## Documentation
 
 | Doc | Contents |
 |---|---|
-| [CLAUDE.md](CLAUDE.md) | Standing working rules for any agent editing this repo — read it before touching code or docs |
+| [AGENTS.md](AGENTS.md) | Standing working rules for any agent editing this repo — read it before touching code or docs |
 | [docs/01-overview.md](docs/01-overview.md) | Goals, non-goals, components, terminology |
 | [docs/02-lifecycle.md](docs/02-lifecycle.md) | Stages, state machine, failure routing, escalation |
 | [docs/03-data-model.md](docs/03-data-model.md) | SQLite schema, DDL, indexes, reserved-for-future parts |
@@ -174,7 +174,7 @@ The full working rules are in [CLAUDE.md](CLAUDE.md).
 
 Russian translations of the whole set live in [docs/ru/](docs/ru/) — same
 numbering, plus a glossary. English originals stay the wording authority; an
-implementing agent neither reads nor edits `docs/ru/` ([CLAUDE.md](CLAUDE.md)).
+implementing agent neither reads nor edits `docs/ru/` ([AGENTS.md](AGENTS.md)).
 
 ## Status
 

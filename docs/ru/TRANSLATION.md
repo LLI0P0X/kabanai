@@ -15,7 +15,7 @@ no column for it because there is no choice to make.
 
 | English original | SHA-256 at translation time | Translated on |
 | --- | --- | --- |
-| `README.md` | `c9f8076bb37579c384945a58dec7d7a5bcc0c926791b5ec4de733686835fd564` | 2026-12-24 |
+| `README.md` | `6207a9d3370dab0fe4608ea5869547d122740766ad09a87da9e49da0fbe5af1c` | 2026-12-24 |
 | `docs/01-overview.md` | `0b8dc243f68b76e45489b89d808cb3029b8bc8e887be58a01a4ece0b51592d0c` | 2026-10-29 |
 | `docs/02-lifecycle.md` | `befbce9a80caa788b3e572bac37834dcc5a0e897f9aca1fda9ecc132fadffe03` | 2026-10-29 |
 | `docs/03-data-model.md` | `36603fdfe5567f7f11b0d98bae54a0bd416fcea612c13039bc6a2eea36415be0` | 2026-10-29 |
@@ -33,7 +33,8 @@ no column for it because there is no choice to make.
 | --- | --- |
 | `docs/m0-cli-drive-through.md` | A record of what was observed on M0, not a spec; the rule that records are not specs (README, "Records, not specs") keeps it out of the mirrored set. |
 | `docs/mcp-sdk-2.3.0-recipe.md` | The same: a dated recipe pinned to library versions, written for whoever re-pins them next. |
-| `CLAUDE.md` | Working instructions for whoever edits this repository, and the reader is expected to be the coding agent itself. A Russian copy would be a second authority sitting next to the first, in a directory its reader is told not to open. |
+| `AGENTS.md` | Working instructions for whoever edits this repository, and the reader is expected to be the coding agent itself. A Russian copy would be a second authority sitting next to the first, in a directory its reader is told not to open. |
+| `CLAUDE.md` | A symlink to `AGENTS.md` — the file Claude Code reads; carries no text of its own. |
 | `task.md` | The same reasoning: the brief is handed to the agent that works in English, and a mirror of it would only ever be read by someone who does not need it. |
 
 A new English doc under `docs/` needs a row here. Adding the row is the

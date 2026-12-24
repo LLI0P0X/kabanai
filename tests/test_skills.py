@@ -28,7 +28,7 @@ are the measurements this file starts from):
   established codes, and nothing lands.
 
 The proof shape: a walked board the test builds (conftest's `board` — a real
-temp file at alembic head, CLAUDE.md), REST legs through `TestClient` over its
+temp file at alembic head, AGENTS.md), REST legs through `TestClient` over its
 own server instance (KBN-83's shape), MCP legs over the door's own wire
 (test_mcp_tools's shape), and the wrapper's real sync duty over the real
 door's body. The shared row is seeded as test scaffolding — direct SQL on the

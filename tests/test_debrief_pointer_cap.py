@@ -1166,7 +1166,7 @@ def test_no_new_setting_key_joined_and_the_debrief_cap_is_the_resolved_number(
 
     * `Limits` gained no field for a debrief blob, and the models stay `extra="forbid"`, so a key
       nobody declared fails loudly at the door that reads settings instead of being ignored
-      (CLAUDE.md's closed-models rule);
+      (AGENTS.md's closed-models rule);
     * the number a debrief refusal prints is the **resolved** one, moved through docs/09's chain to
       one token under this payload's own measure. The same bytes are then refused, and one token
       higher they are stored: the payload never changed, only the bound did, which is what a

@@ -57,7 +57,7 @@ dependency-allowlist problem, not a text problem; naming them here is the honest
 version of the old scan's pretence that every occurrence was a use.
 
 These lists are named constants, not settings: no operator tunes which libraries the
-server may reach, so there is nothing for `projects.settings` to override (CLAUDE.md
+server may reach, so there is nothing for `projects.settings` to override (AGENTS.md
 "No magic numbers" covers operational constants; this one is the contract itself).
 """
 

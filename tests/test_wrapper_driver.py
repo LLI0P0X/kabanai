@@ -153,7 +153,7 @@ class SkillsBoard(DoorBoard):
     the SQL the production read runs: shared (`project_id` NULL) and the
     project's own rows, from the test board's real `skills` table. The rows
     are seeded as test scaffolding (the test builds its own board —
-    CLAUDE.md); tests/test_skills.py walks the real door's body into the same
+    AGENTS.md); tests/test_skills.py walks the real door's body into the same
     duty.
     """
 
@@ -281,7 +281,7 @@ def _seed_project_settings(board_file: Path, project: str, settings: dict[str, A
     picture 2's shape): the `projects.settings` column (TEXT JSON, migration
     0001) — the value the CLI's project-update would write, except the CLI has
     no project-update verb, so the test seeds the column by direct SQL on the
-    test board (CLAUDE.md: tests build their own file). The deep-merged answer
+    test board (AGENTS.md: tests build their own file). The deep-merged answer
     the door gives is the seed over the system config over the defaults, not
     the seed alone."""
 
@@ -549,7 +549,7 @@ def test_output_that_is_not_the_contract_is_a_driver_error(tmp_path: Path) -> No
 
 
 def test_a_spawn_that_names_no_door_or_token_is_refused(tmp_path: Path) -> None:
-    """A refusal is part of the contract (CLAUDE.md): a spawn that names no
+    """A refusal is part of the contract (AGENTS.md): a spawn that names no
     board door or no scoped token raises — an MCP config pointing nowhere is
     the silent fallback the contract forbids.
     """

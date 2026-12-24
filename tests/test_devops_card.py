@@ -12,7 +12,7 @@ not touch). The four acceptance items, each proven here:
   this card's own declared set: a gappy success report is refused
   `INCOMPLETE_VERIFICATION` before the row closes) -> `review_queue` entry,
   with the ledger still empty at every step. The acceptance's "close" is the
-  board's own attempt-lifecycle word (CLAUDE.md "claim -> work -> close"):
+  board's own attempt-lifecycle word (AGENTS.md "claim -> work -> close"):
   the work itself happens on the host, invisible to the board.
 * **risk-high-needs-a-human** — the built gate, walked: an agent's
   `record_review` of a `risk=high` card is refused `ROLE_REQUIRED` carrying

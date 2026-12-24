@@ -44,7 +44,7 @@ The readings this module records (KBN-80's pictures, one narrow each):
   cancelled — the launcher's stop (a systemd unit stop cancels the task;
   `asyncio.run` cancels pending tasks on KeyboardInterrupt). The loop catches
   nothing: a refusal or a duty failure propagates and ends the task with it
-  (CLAUDE.md: no silent fallback — a loop that swallowed a refusal and kept
+  (AGENTS.md: no silent fallback — a loop that swallowed a refusal and kept
   polling would hide the single fact an operator could act on, and `close.py`
   forbids a loop-side retry of a refused close).
 
@@ -182,7 +182,7 @@ async def resolve_spawn_model(reader: SettingsReader, project: str) -> str | Non
     reader answers the project's deep-merged settings, `unwrap` turns a refusal
     into the `BoardRefusal` the wrapper surfaces with its code, and the override
     is extracted from the answer. Never a hardcoded value — the flag's value
-    comes from the settings chain or nowhere (CLAUDE.md).
+    comes from the settings chain or nowhere (AGENTS.md).
     """
 
     return _stage_model(unwrap(await reader(project)))
@@ -320,7 +320,7 @@ async def run_loop(
     One project per daemon (`settings.project`, KBN-80 picture 5): a config
     that names none is refused loudly — a pick that named no project would
     guess which queue to read (docs/06 `next_task`'s M1 amendment), and no
-    default stands in for one (CLAUDE.md). The driver is the host config's
+    default stands in for one (AGENTS.md). The driver is the host config's
     selection unless one is injected; the sleeper paces the idle backoff and
     the lease touches (picture 4's reading). The settings reader (KBN-89) is
     injected like the others: a cycle that composes none is refused loudly at

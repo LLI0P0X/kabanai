@@ -486,7 +486,7 @@ def test_a_damaged_usage_column_refuses_the_whole_stats_read(played, call) -> No
 
 
 def test_the_stats_scope_to_the_project_they_are_read_on(played, call) -> None:
-    """R2-2 (review round 2, owner): the stats' PROJECT SCOPING — CLAUDE.md's
+    """R2-2 (review round 2, owner): the stats' PROJECT SCOPING — AGENTS.md's
     "keep scoping every query by project" — pinned with a cross-project walk.
     Every stats leg above walks one project, so dropping the join's
     `.where(CARDS.c.project_id == project_id)` filter from

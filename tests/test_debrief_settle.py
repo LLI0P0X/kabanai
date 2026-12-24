@@ -44,7 +44,7 @@ are walked by tests/test_debrief_routing.py), `last_seen_at` (the heartbeat owns
 column), any new event type or refusal code (none was added), and the two actors the
 live board left stranded `working` before this card landed — a repair pass over rows
 that are already wrong is not this card's work, and touching the live registry to settle
-them would be exactly the unscoped write CLAUDE.md forbids.
+them would be exactly the unscoped write AGENTS.md forbids.
 """
 
 import ast

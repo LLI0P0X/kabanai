@@ -20,7 +20,7 @@ The text never goes near the board: never inside the board DB, never inline
 (docs/09). Empty output saves no file and carries no pointer: there is no raw
 output to save.
 
-A refusal is part of the contract (CLAUDE.md, and the card's recorded answer):
+A refusal is part of the contract (AGENTS.md, and the card's recorded answer):
 when the board refuses the wrapper's own close — a wide auto report answers
 `BUDGET`, a column the routing reads answers `MALFORMED_COLUMN` — the refusal
 surfaces with its named code and details, nothing is retried wrapper-side and
@@ -158,7 +158,7 @@ def _auto_summary(result: SessionResult, changed: list[str], base: str) -> str:
     usage as sorted `key=value` pairs. The file names themselves are not here —
     they ride in `pointers.files` where docs/04's schema puts them. A usage
     wide enough to breach the cap is refused `BUDGET` by the board and surfaces;
-    nothing is trimmed to fit (CLAUDE.md: no silent fallback).
+    nothing is trimmed to fit (AGENTS.md: no silent fallback).
     """
 
     parts = [f"session exited {result.exit_code}"]

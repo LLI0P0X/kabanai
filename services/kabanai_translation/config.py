@@ -9,7 +9,7 @@ wrapper. The docs name no config door for the service either (docs/09's config
 philosophy is the server's settings model), so the host-side reading is the
 one KBN-76 open point 2 records for the wrapper, read across.
 
-No magic numbers (CLAUDE.md): every constant is a named key with a default
+No magic numbers (AGENTS.md): every constant is a named key with a default
 here, never a literal in a service. The model is closed (`extra="forbid"`) so
 an unknown key fails loudly instead of being ignored.
 

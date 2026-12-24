@@ -12,7 +12,7 @@ The periodic driving is the runner loop's (`loop.py`, KBN-80): this module owes
 the touch itself and the interval's first reader, and the loop paces them — a
 renew function the loop drives, not a loop of its own (KBN-77 open point 7).
 
-A refusal is a refusal (CLAUDE.md): `unwrap` turns the board's `STALE_LEASE` —
+A refusal is a refusal (AGENTS.md): `unwrap` turns the board's `STALE_LEASE` —
 a lease that died is never silently renewed — or `NOT_LEASE_HOLDER` into a
 `BoardRefusal` that surfaces with its code and details.
 """

@@ -40,7 +40,7 @@
 #
 # A `merge` (merge-capable) account is unrestricted: it may push main and
 # kaban/* and any other ref. An unknown or missing account is refused — never a
-# silent fallback (CLAUDE.md "Refusals are part of the contract").
+# silent fallback (AGENTS.md "Refusals are part of the contract").
 
 # --- policy constants -------------------------------------------------------
 # These name the two boundaries the docs state. They are NOT accounts, so the

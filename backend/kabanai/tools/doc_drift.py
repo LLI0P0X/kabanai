@@ -28,7 +28,7 @@ Rows are identified by their 64-hex hash column rather than by section heading,
 so the Russian half of the ledger cannot invent a row this reader would obey.
 
 It edits nothing, ever, and its exit code says what drift is: a lagging mirror is
-the designed state (CLAUDE.md, and the ledger's own wording), so the process
+the designed state (AGENTS.md, and the ledger's own wording), so the process
 exits 0 whenever the pass completed — drifted or not — and non-zero only when the
 checker itself failed: no ledger, an unreadable ledger, a row it cannot parse, a
 `doc_drift.card_title` that renders past the board's own title cap, a card

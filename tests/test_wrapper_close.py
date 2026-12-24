@@ -397,7 +397,7 @@ def test_a_refused_auto_debrief_surfaces_and_the_attempt_stays_leased(env: Env) 
 
     key, attempt_id, _claimed = _claim(env, "upload retry mechanism")
     # A usage wide enough to breach the summary cap: the auto report is wide,
-    # and the board's answer is BUDGET — never a silent trim (CLAUDE.md).
+    # and the board's answer is BUDGET — never a silent trim (AGENTS.md).
     wide = {"input_tokens": 1, "pad": " ".join(f"w{i}" for i in range(1500))}
 
     async def walk() -> tuple[BoardRefusal | None, list[dict[str, Any]]]:
