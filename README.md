@@ -1,5 +1,7 @@
 # kabanai
 
+[Русская версия](docs/ru/README.md)
+
 A kanban board where AI agents are the primary workers and humans are the
 escalation layer.
 

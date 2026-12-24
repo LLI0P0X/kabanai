@@ -15,7 +15,7 @@ no column for it because there is no choice to make.
 
 | English original | SHA-256 at translation time | Translated on |
 | --- | --- | --- |
-| `README.md` | `6207a9d3370dab0fe4608ea5869547d122740766ad09a87da9e49da0fbe5af1c` | 2026-12-24 |
+| `README.md` | `c3e7024ee979fa7f2996b292a40072b5f9af25909e018416bb05b0860e5b1e6c` | 2026-12-24 |
 | `docs/01-overview.md` | `0b8dc243f68b76e45489b89d808cb3029b8bc8e887be58a01a4ece0b51592d0c` | 2026-10-29 |
 | `docs/02-lifecycle.md` | `befbce9a80caa788b3e572bac37834dcc5a0e897f9aca1fda9ecc132fadffe03` | 2026-10-29 |
 | `docs/03-data-model.md` | `36603fdfe5567f7f11b0d98bae54a0bd416fcea612c13039bc6a2eea36415be0` | 2026-10-29 |
