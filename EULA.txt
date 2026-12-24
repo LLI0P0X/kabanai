@@ -1,0 +1,113 @@
+kabanai | End-User License Agreement | Version 1.0
+Copyright © 2026 LLI0P0X. All rights reserved.
+Official repository: https://github.com/LLI0P0X/kabanai
+Contact: 75387978+LLI0P0X@users.noreply.github.com
+
+1. Parties and scope
+
+The Licensor is the individual publishing under the pseudonym LLI0P0X.
+You are the individual or organization using kabanai (the Software).
+If you accept for an organization, you must have authority to do so.
+Read these terms before installing, building or using the Software.
+By doing so you accept this Agreement. If you disagree, do not exercise
+the rights granted here. Independent rights under law, third-party
+licenses and GitHub's terms remain unaffected.
+
+2. Permissions
+
+The Licensor grants you a worldwide, nonexclusive license for the term
+of copyright, subject to sections 3 through 6, to download, study, copy
+internally, back up, install, compile, modify internally and run the
+Software. Your personnel may use it on your behalf under these terms.
+You may use it in internal build systems and to create products for
+yourself or clients. No registration, activation or financial reporting
+is required. Noncommercial use remains free.
+
+Commercial use means using the Software in a business, for paid work
+or to develop products or services intended for commercial exploitation.
+This includes internal business use even if the resulting work is free.
+
+3. Free commercial use and transition
+
+Commercial use is free for everyone regardless of revenue until the
+transition described below ends. There is no scheduled end date.
+If no qualifying notice is published, commercial use remains free.
+
+Only the Licensor's first complete public notice in LICENSING.md on
+the main branch of https://github.com/LLI0P0X/kabanai starts the transition.
+The notice must include the publication date, financial thresholds,
+how total business revenue is calculated, prices, complete commercial
+terms, how to obtain a license and the effective date. Drafts, issues,
+forks and announcements elsewhere do not start the transition.
+
+The effective date is 00:00 UTC on the corresponding calendar day six
+calendar months after the UTC publication date, or the last day of the
+target month if it has no corresponding day. A later date stated in the
+notice controls. The notice must remain publicly accessible throughout
+the transition. A withdrawal or substantive change before the effective
+date restarts the full notice period upon complete republication.
+
+The same effective date applies to every version released under this
+Agreement, including previously obtained versions, local copies, official
+builds, self-compiled builds and internal modifications. Downloading or
+rebuilding a version does not restart the transition. This provision
+does not withdraw independent rights granted under earlier licenses.
+
+4. After the transition
+
+Users within the announced free revenue tier may continue commercial
+use free of charge under this Agreement while eligible. Users above
+the applicable threshold must obtain a separate commercial license
+before continuing commercial use or stop that use. The threshold
+applies to the user's total business revenue across all activities,
+including revenue unrelated to the Software. Eligibility is assessed
+in good faith by the user. Publication alone creates no payment
+obligation. No retroactive fees apply to previously authorized use.
+
+5. Your work
+
+As between you and the Licensor, you retain all rights in your work,
+including generated code, applications, games, documents and assets.
+You may modify, distribute, sell and license your work on your own terms
+without royalties, attribution to the tool or a continuing tool license.
+This survives termination and changes in pricing. Third-party rights
+remain unaffected.
+
+For any Licensor-owned templates or runtime fragments intentionally
+included by the Software in its normal output, you receive a perpetual,
+worldwide, irrevocable, royalty-free, nonexclusive right to use, modify,
+reproduce, sublicense and distribute them as part of your products,
+including in source form. This does not cover copies or modified
+versions of the Software itself. Renaming or packaging the tool as
+output does not make it user-created work.
+
+6. Restrictions
+
+Except as expressly permitted, do not redistribute, publish, sell,
+rent, sublicense or provide copies of the Software or its protected
+parts to others, in source or binary form, modified or unchanged.
+Do not incorporate its code into other products, rebrand it for
+distribution or offer the tool itself as a hosted service to others.
+Keep copyright and license notices on all internal copies.
+
+GitHub users retain all rights granted by the applicable GitHub Terms
+of Service, including viewing and forking a public repository within
+GitHub. This Agreement grants no additional right to publish builds
+or redistribute the tool. Mandatory legal exceptions remain available.
+
+7. Ownership and termination
+
+The Licensor and other rights holders retain their respective rights
+in the Software. Third-party components remain subject to their own
+licenses. The Licensor may terminate this Agreement for material breach
+by notice. On termination, stop using the Software and delete copies
+held solely under this Agreement, except where retention is required
+by law. Sections 5 through 8 survive as applicable. Ending free
+commercial use alone does not terminate noncommercial rights.
+
+8. Warranty and liability
+
+To the extent permitted by law, the Software is supplied as is without
+warranties of fitness, merchantability or uninterrupted operation.
+To that extent the Licensor excludes liability for indirect damages,
+lost profits and lost data. Nothing excludes mandatory legal protections.

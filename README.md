@@ -186,3 +186,20 @@ service, the devops execution contract, and human login sessions. The runner
 wrapper lives under `worker/`, the external services under `services/` and
 `deploy/`. [docs/10-roadmap.md](docs/10-roadmap.md) carries each milestone's
 acceptance criteria; `uv run pytest -q` is what measures the tree.
+
+## License
+
+kabanai is source-available under a [proprietary EULA](EULA.txt).
+Commercial and noncommercial use are currently free for everyone.
+No account, activation or financial reporting is required.
+
+You may build and modify the tool internally. You keep your work and
+can sell or share it without royalties. Redistribution of the tool
+itself is restricted. GitHub's platform permissions remain in effect.
+
+A [complete licensing notice](LICENSING.md) starts a transition of at
+least six calendar months before revenue thresholds can apply, including
+to older releases under this EULA and self-built copies. Noncommercial
+use stays free. See the EULA for details and exceptions.
+
+Copyright © 2026 LLI0P0X · Contact 75387978+LLI0P0X@users.noreply.github.com
