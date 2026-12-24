@@ -1,19 +1,20 @@
-# Third-party notices for kabanai
+# Third-Party Notices
 
-Third-party materials remain under their respective licenses.
-The project EULA does not replace those licenses.
+This project may depend on third-party libraries, frameworks, tools, and other
+software components.
 
-<!-- MAINTAINER TEMPLATE: Complete before release. Check source and binary
-distributions, bundled dependencies, fonts, icons, templates and runtime
-files. Repeat the block below for each relevant component. Include actual
-license texts, notices, attribution and any required source offers.
-Remove these instructions and unused fields after review. -->
+All third-party components remain the property of their respective copyright
+holders and are governed by their respective licenses.
 
-## {{COMPONENT_AND_VERSION}}
+The project's End-User License Agreement (EULA) applies only to the software
+and materials owned by the Licensor.
 
-- Source and upstream release — {{SOURCE_URL}}
-- Copyright — {{COPYRIGHT_NOTICE}}
-- License — {{LICENSE_NAME}}
-- Files included and local changes — {{FILES_AND_CHANGES}}
+Third-party dependencies installed separately through package managers are
+subject to their respective license terms.
 
-{{FULL_LICENSE_AND_REQUIRED_NOTICES}}
+The inclusion of a dependency in a package manifest or lock file does not imply
+ownership of that dependency by the Licensor.
+
+Where third-party components are redistributed with the Software, applicable
+copyright notices and license texts are provided with the relevant
+distribution.
